@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from jaxtyping import Float
 from torch import Tensor
 
-from ..base import CriterionProcessor, RefinementRule
 from ....primitives.base import Primitive
+from ..base import CriterionProcessor, RefinementRule
 
 
 class FlexibleCriterionProcessor(CriterionProcessor):

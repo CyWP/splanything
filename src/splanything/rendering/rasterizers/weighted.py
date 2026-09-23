@@ -1,6 +1,5 @@
 """Weight-normalized aggregation rasterizer."""
 
-from typing import Optional
 
 import torch
 from jaxtyping import Float
@@ -33,7 +32,7 @@ class WeightedRasterizer(Rasterizer):
           tensor is materialised; only (Nc, top_k) rows are kept.
     """
 
-    def __init__(self, top_k: Optional[int] = None):
+    def __init__(self, top_k: int | None = None):
         """Initialize the rasterizer.
 
         Args:

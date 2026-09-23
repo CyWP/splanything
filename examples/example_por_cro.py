@@ -1,49 +1,49 @@
 import argparse
-import torch
 import math
-from typing import Tuple
+from pathlib import Path
+
+import torch
 from jaxtyping import Float
 from torch import Tensor
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
-from pathlib import Path
 
-from splanything.training import Trainer, OptimizerWrapper
 from splanything.primitives import (
     CubicFanPrimitive,
 )
 from splanything.primitives.initializers import Initializer, MappedInitializer
+from splanything.rendering import SampleOutput, Sampler
+from splanything.rendering.processors import (
+    ColorSkewSampleProcessor,
+    FlexibleSampleProcessor,
+    MultiSampleProcessor,
+    VecSampleProcessor,
+)
+from splanything.rendering.rasterizers import (
+    MultiRasterizer,
+    ProbabilisticRasterizer,
+    WeightedRasterizer,
+)
+from splanything.training import OptimizerWrapper, Trainer
 from splanything.training.callbacks import (
     PreviewWindow,
     StatsPanel,
 )
+from splanything.training.losses import L2Loss, SSIMLoss
+from splanything.training.refinement.processors import MapCriterionProcessor
 from splanything.training.refinement.rules import (
-    ThresholdFilter,
-    ThresholdSplit,
     GradSplit,
     MapSplit,
     PrimitiveCeiling,
+    ThresholdFilter,
+    ThresholdSplit,
 )
-from splanything.training.losses import L2Loss, SSIMLoss
 from splanything.training.regularizers import (
+    AttributeMap,
     AttributeProximity,
     AttributeRange,
-    AttributeMap,
 )
-from splanything.training.refinement.processors import MapCriterionProcessor
 from splanything.utils.img import ImgUtils, Splimage
-from splanything.rendering import Sampler, SampleOutput
-from splanything.rendering.processors import (
-    FlexibleSampleProcessor,
-    MultiSampleProcessor,
-    ColorSkewSampleProcessor,
-    VecSampleProcessor,
-)
-from splanything.rendering.rasterizers import (
-    ProbabilisticRasterizer,
-    WeightedRasterizer,
-    MultiRasterizer,
-)
 
 # Device and output folder: checkpoints, previews and the final render are
 # saved under base_folder / run_name.
@@ -64,7 +64,7 @@ class ThetaSet(Initializer):
         self.val = val
 
     def init_param(
-        self, name: str, param_shape: Tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], batched: bool
     ) -> Float[Tensor, "N ..."] | Float[Tensor, "..."]:
         if any([c in name for c in ("theta", "angle")]):
             return torch.full(param_shape, self.val)
@@ -75,9 +75,9 @@ def get_primitive():
     # Cubic-fan splats seeded inside the masked flag region: the
     # MappedInitializer samples each centroid from the (slightly lifted)
     # mask density, so all splats start on the flag.
-    msk = Splimage(
-        "../assets/por_cro_offside_masked.png", mask_mode="A", as_mask=True
-    ).to(device)
+    msk = Splimage("../assets/por_cro_masked.png", mask_mode="A", as_mask=True).to(
+        device
+    )
     cubic = CubicFanPrimitive(
         size=20,
         initializers={
@@ -92,14 +92,16 @@ def train():
     prev_W = 1080
     # Target image, alpha mask (train and render only inside the flag), and
     # a map of target fan angles used by the theta regularizer and nudge.
-    tgt = Splimage("../assets/por_cro_offside.png").to(device)
-    msk = Splimage(
-        "../assets/por_cro_offside_masked.png", mask_mode="A", as_mask=True
-    ).to(device)
+    tgt = Splimage("../assets/por_cro.png").to(device).scale(0.5)
+    msk = (
+        Splimage("../assets/por_cro_masked.png", mask_mode="A", as_mask=True)
+        .to(device)
+        .scale(0.5)
+    )
     theta_msk = (
-        Splimage(
-            "../assets/por_cro_offside_theta_mask.png", mask_mode="mean", as_mask=True
-        ).to(device)
+        Splimage("../assets/por_cro_theta_mask.png", mask_mode="mean", as_mask=True)
+        .to(device)
+        .scale(0.5)
         * math.pi
         / 2
         + math.pi / 6
@@ -221,24 +223,30 @@ def train():
 def generate():
     """Re-render the trained primitive at high resolution with decorative
     sample processors and a blended rasterizer."""
-    gen_H = 2040
-    gen_W = 3600
-    gen_padding = (1536, 1536, 712, 800)
+    gen_H = 2700
+    gen_W = 4800
+    gen_padding = (850, 650, 250, 550)
+    gen_H = gen_H - gen_padding[0] - gen_padding[1]
+    gen_W = gen_W - gen_padding[2] - gen_padding[3]
     # Load the trained checkpoint; adapt splat size to the larger canvas.
     prim = get_primitive()
     prim.load(run_folder / "primitive.pt")
     prim.requires_grad_(False)
     prim = prim.to(device)
     prim.adjust_to_canvas(gen_H, gen_W)
+    # Manually adjust centroids
+    y = prim.centroids[:, 1]
+    disps = -(torch.randn_like(y).abs() * (1 - y * 0.9 + 0.1)) * prim.areas**0.5
+    prim.centroids[:, 1] += disps
     msk = (
-        Splimage("../assets/por_cro_offside_masked.png", mask_mode="A", as_mask=True)
+        Splimage("../assets/por_cro_masked.png", mask_mode="A", as_mask=True)
         .to(device)
         .resize(gen_H, gen_W)
     )
     theta_msk = (
-        Splimage(
-            "../assets/por_cro_offside_theta_mask.png", mask_mode="mean", as_mask=True
-        ).to(device)
+        Splimage("../assets/por_cro_theta_mask.png", mask_mode="mean", as_mask=True).to(
+            device
+        )
         * math.pi
         / 2
         + math.pi / 6
@@ -278,7 +286,7 @@ def generate():
         ax = torch.where((p.range_1 > p.range_2)[:, None], ax_1, ax_2)  # [N, 2]
         delta = torch.stack([x, y], dim=-1)  # [Nc, N, 2]
         proj = (delta * ax).sum(dim=-1)  # [Nc, N]
-        W = s.weights * (torch.cos(proj * 3000) * 0.4 + 0.6)
+        W = s.weights * (torch.cos(proj * 1500) * 0.2 + 0.8)
         return SampleOutput(s.rgb, W, s.co)
 
     radius_proc = VecSampleProcessor(

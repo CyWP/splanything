@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import ItemsView
 from contextlib import ExitStack, contextmanager
-from typing import Dict, ItemsView, List, Optional, Any, Tuple, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
-import torch.nn as nn
 from jaxtyping import Bool, Float, Integer
-from torch import Tensor
+from torch import Tensor, nn
 
 from ..rendering.sample_output import SampleOutput
-from .base import Primitive, ParamDef, nomask, SampleProcessor
+from .base import ParamDef, Primitive, SampleProcessor, nomask
 
 if TYPE_CHECKING:
+    from ..training.refinement.base import FilterRule, SplitRule
     from ..training.regularizers.base import Regularizer
-    from ..training.refinement.base import SplitRule, FilterRule
 
 _logger = logging.getLogger(__name__)
 
@@ -44,11 +44,11 @@ class MultiPrimitive(Primitive):
 
     def __init__(
         self,
-        primitives: Dict[str, Primitive],
-        filter_rules: Optional[List[FilterRule]] = None,
-        split_rules: Optional[List[SplitRule]] = None,
-        sample_processors: Optional[List[SampleProcessor]] = None,
-        regularizers: Optional[Dict[str, Tuple[Regularizer, float]]] = None,
+        primitives: dict[str, Primitive],
+        filter_rules: list[FilterRule] | None = None,
+        split_rules: list[SplitRule] | None = None,
+        sample_processors: list[SampleProcessor] | None = None,
+        regularizers: dict[str, tuple[Regularizer, float]] | None = None,
     ):
         """
         Args:
@@ -59,8 +59,8 @@ class MultiPrimitive(Primitive):
             regularizers: Name -> (regularizer, weight) broadcast to every child.
         """
         nn.Module.__init__(self)
-        self._context_masks: List[Bool[Tensor, "N"]] = []
-        self._param_defs: Dict[str, ParamDef] = {}
+        self._context_masks: list[Bool[Tensor, N]] = []
+        self._param_defs: dict[str, ParamDef] = {}
         self.primitives = nn.ModuleDict(primitives)
         self.register_buffer("_aspect_ratio", torch.tensor(1.0))
         if filter_rules is not None:
@@ -87,7 +87,7 @@ class MultiPrimitive(Primitive):
                 prim.scale(factor)
 
     @contextmanager
-    def masked(self, mask: Bool[Tensor, "N"]):
+    def masked(self, mask: Bool[Tensor, N]):
         """Context manager for implicit masking of batched parameters.
 
         The mask is sliced by each child's (mask-aware) length, in
@@ -134,7 +134,7 @@ class MultiPrimitive(Primitive):
             f"This class ('{self.__class__}') is meant as a container for primitives only. Add parameters directly in the contained primitives."
         )
 
-    def update_parameters(self, updates: Dict[str, Dict[str, Tensor]]):
+    def update_parameters(self, updates: dict[str, dict[str, Tensor]]):
         """Update parameters with new tensors.
 
         Replaces parameters with new tensors. After update, validates that
@@ -177,9 +177,9 @@ class MultiPrimitive(Primitive):
     def _raw_patch_mask(
         self,
         centers: Float[Tensor, "P 2"],
-        patch_sizes: Integer[Tensor, "P"],
-        H: Integer[Tensor, "P"],
-        W: Integer[Tensor, "P"],
+        patch_sizes: Integer[Tensor, P],
+        H: Integer[Tensor, P],
+        W: Integer[Tensor, P],
     ) -> Bool[Tensor, "P N"]:
         return torch.cat(
             [
@@ -191,7 +191,7 @@ class MultiPrimitive(Primitive):
 
     @nomask
     @torch.no_grad()
-    def filter(self, keys: Dict[str, Bool[Tensor, "N"]]) -> MultiPrimitive:
+    def filter(self, keys: dict[str, Bool[Tensor, N]]) -> MultiPrimitive:
         """In-place index selection of batched elements.
 
         Filters primitive parameters to keep only elements matching key.
@@ -210,7 +210,7 @@ class MultiPrimitive(Primitive):
 
     @nomask
     @torch.no_grad()
-    def split(self, idx: Dict[str, Bool[Tensor, "Ns"]]) -> MultiPrimitive:
+    def split(self, idx: dict[str, Bool[Tensor, Ns]]) -> MultiPrimitive:
         """Split instances at given indices"""
         for (
             name,
@@ -278,7 +278,7 @@ class MultiPrimitive(Primitive):
     def append(
         self,
         other: MultiPrimitive,
-        weight: float | Dict[str, float] = 0.0,
+        weight: float | dict[str, float] = 0.0,
         ignore_exclusive: bool = False,
     ) -> MultiPrimitive:
         """Append another MultiPrimitive's children in-place.
@@ -298,7 +298,7 @@ class MultiPrimitive(Primitive):
         """
         for key, prim in other.primitives.items():
             if key in self.primitives:
-                if isinstance(weight, Dict):
+                if isinstance(weight, dict):
                     w = weight.get(key, 0.0)
                 else:
                     w = weight
@@ -315,7 +315,7 @@ class MultiPrimitive(Primitive):
             prim.adjust_to_canvas(H, W)
 
     @nomask
-    def param_groups(self) -> List[Dict[str, nn.Parameter | Any]]:
+    def param_groups(self) -> list[dict[str, nn.Parameter | Any]]:
         """Collect children's optimizer param groups.
 
         Group names are prefixed with ``<child>$$`` so the optimizer can
@@ -346,19 +346,19 @@ class MultiPrimitive(Primitive):
             f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
         )
 
-    def named_grads(self) -> ItemsView[str, Float[Tensor, "..."]]:
+    def named_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
         """Unsupported: access gradients directly in the contained primitives."""
         raise NotImplementedError(
             f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
         )
 
-    def batched_grads(self) -> ItemsView[str, Float[Tensor, "..."]]:
+    def batched_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
         """Unsupported: access gradients directly in the contained primitives."""
         raise NotImplementedError(
             f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
         )
 
-    def stable_grads(self) -> ItemsView[str, Float[Tensor, "..."]]:
+    def stable_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
         """Unsupported: access gradients directly in the contained primitives."""
         raise NotImplementedError(
             f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
@@ -390,7 +390,7 @@ class MultiPrimitive(Primitive):
         for prim in self.primitives.values():
             prim.add_regularizer(name, reg, weight)
 
-    def compute_regularization(self) -> Dict[str, Float[Tensor, ""]]:
+    def compute_regularization(self) -> dict[str, Float[Tensor, ""]]:
         """Evaluate every child's regularizers.
 
         Returns:
@@ -404,7 +404,7 @@ class MultiPrimitive(Primitive):
 
     @nomask
     @torch.no_grad()
-    def check_filter(self) -> Optional[Dict[str, Bool[Tensor, "N"]]]:
+    def check_filter(self) -> dict[str, Bool[Tensor, N]] | None:
         """Run filter rules on every child.
 
         Mask-independent: children evaluate on their full parameter sets.
@@ -424,7 +424,7 @@ class MultiPrimitive(Primitive):
 
     @nomask
     @torch.no_grad()
-    def check_split(self) -> Optional[Dict[Bool[Tensor, "N"]]]:
+    def check_split(self) -> dict[Bool[Tensor, N]] | None:
         """Run split rules on every child.
 
         Mask-independent: children evaluate on their full parameter sets.
@@ -443,7 +443,7 @@ class MultiPrimitive(Primitive):
         return split
 
     @nomask
-    def state_dict(self, *args, **kwargs) -> Dict[str, Any]:
+    def state_dict(self, *args, **kwargs) -> dict[str, Any]:
         """State dict extended with per-child ParamDef metadata.
 
         ParamDef fields are stored under ``<child>$$<param>`` keys so a
@@ -472,7 +472,7 @@ class MultiPrimitive(Primitive):
         state_dict.pop(prefix + "_size", None)
         state_dict.pop(prefix + "_param_defs", None)
 
-        child_pds: Dict[str, Dict[str, ParamDef]] = {n: {} for n in self.primitives}
+        child_pds: dict[str, dict[str, ParamDef]] = {n: {} for n in self.primitives}
         for key in list(state_dict.keys()):
             if not key.startswith(prefix):
                 continue

@@ -1,8 +1,9 @@
 """Callable-based parameter initializer."""
 
-from typing import Callable, Tuple
-from torch import Tensor
+from collections.abc import Callable
+
 from jaxtyping import Float
+from torch import Tensor
 
 from .base import Initializer
 
@@ -10,7 +11,7 @@ from .base import Initializer
 class FlexibleInitializer(Initializer):
     """Initializer delegating to a user-provided callable."""
 
-    def __init__(self, func: Callable[[str, Tuple[int]], Float[Tensor, "Size ..."]]):
+    def __init__(self, func: Callable[[str, tuple[int]], Float[Tensor, "Size ..."]]):
         """Initialize the initializer.
 
         Args:
@@ -19,7 +20,7 @@ class FlexibleInitializer(Initializer):
         self.func = func
 
     def init_param(
-        self, name: str, param_shape: Tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], batched: bool
     ) -> Float[Tensor, "Size ..."]:
         """Initialize a parameter tensor via the wrapped callable.
 

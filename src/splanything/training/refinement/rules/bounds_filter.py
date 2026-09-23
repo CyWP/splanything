@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
-
 import torch
 from jaxtyping import Bool, Float
 from torch import Tensor
@@ -55,7 +53,7 @@ class BoundsFilter(FilterRule):
         self.use_areas = use_areas
         self.coords_attr = coords_attr
 
-        self._filters: List[ThresholdFilter] = [
+        self._filters: list[ThresholdFilter] = [
             ThresholdFilter(
                 attr_name=coords_attr,
                 threshold=margin,
@@ -72,7 +70,7 @@ class BoundsFilter(FilterRule):
             ),
         ]
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N"]:
+    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
         """Compute per-primitive minimum distance to the image border.
 
         For the simple case (no ``use_areas``), returns a dummy criterion
@@ -98,7 +96,7 @@ class BoundsFilter(FilterRule):
             return torch.max(c_min, c_max)
         return coords
 
-    def judge(self, criterion: Float[Tensor, "N ..."]) -> Optional[Bool[Tensor, "N"]]:
+    def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, N] | None:
         """Threshold border distance into a keep mask.
 
         Without ``use_areas``, delegates to the internal ``ThresholdFilter``

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional, Union
+from typing import Literal
 
 from jaxtyping import Bool, Float
 from torch import Tensor
@@ -29,7 +29,7 @@ class ThresholdGradFilter(FilterRule):
     def __init__(
         self,
         attr_name: str,
-        threshold: Union[float, Float[Tensor, "..."]],
+        threshold: float | Float[Tensor, ...],
         comparison: Literal["OVER", "UNDER"] = "OVER",
         method: Literal["ALL", "ANY"] = "ALL",
         interval: int = 10,
@@ -61,7 +61,7 @@ class ThresholdGradFilter(FilterRule):
         grad = getattr(primitive, self.attr_name).grad
         return grad.abs()
 
-    def judge(self, criterion: Float[Tensor, "N ..."]) -> Optional[Bool[Tensor, "N"]]:
+    def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, N] | None:
         """Threshold the criterion and reduce trailing dimensions.
 
         Args:

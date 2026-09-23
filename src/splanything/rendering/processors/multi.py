@@ -1,13 +1,14 @@
 """Weighted blending of multiple sample processors."""
 
 from __future__ import annotations
-from typing import List, Tuple, TYPE_CHECKING
+
+from typing import TYPE_CHECKING
 
 import torch
 
-from .base import SampleProcessor
-from ..sample_output import SampleOutput
 from ...utils.img import Splimage
+from ..sample_output import SampleOutput
+from .base import SampleProcessor
 
 if TYPE_CHECKING:
     from ...primitives.base import Primitive
@@ -24,7 +25,7 @@ class MultiSampleProcessor(SampleProcessor):
 
     def __init__(
         self,
-        processors: List[Tuple[SampleProcessor, float | Splimage]],
+        processors: list[tuple[SampleProcessor, float | Splimage]],
         normalize_weights: bool = False,
     ):
         """Initialize the processor.

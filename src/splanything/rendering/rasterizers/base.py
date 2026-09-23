@@ -51,4 +51,3 @@ class Rasterizer(ABC):
         Returns:
             RGBA tensor (Nc, 4) in [0, 1] range.
         """
-        pass

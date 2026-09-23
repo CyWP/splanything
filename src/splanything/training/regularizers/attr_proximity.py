@@ -1,13 +1,13 @@
 """Regularizer penalising or rewarding attribute proximity."""
 
-from typing import List, Literal, Optional
+from typing import Literal
 
 import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import Splimage
 from ...primitives.base import Primitive
+from ...utils.img import Splimage
 from .base import Regularizer
 
 
@@ -40,10 +40,10 @@ class AttributeProximity(Regularizer):
 
     def __init__(
         self,
-        attr_names: List[str],
+        attr_names: list[str],
         mode: Literal["ATTRACT", "PUSH", "RATIO"] = "PUSH",
-        ratio: Optional[float] = None,
-        weight_map: Optional[Splimage] = None,
+        ratio: float | None = None,
+        weight_map: Splimage | None = None,
     ):
         """Initialize the regularizer.
 

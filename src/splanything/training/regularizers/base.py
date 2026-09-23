@@ -1,10 +1,8 @@
 """Regularizer base class for primitive parameters."""
 
-from typing import Optional
 
-import torch.nn as nn
 from jaxtyping import Float
-from torch import Tensor
+from torch import Tensor, nn
 
 from ...primitives.base import Primitive
 from ...utils.img import Splimage
@@ -36,7 +34,7 @@ class Regularizer(nn.Module):
 
     def __init__(
         self,
-        weight_map: Optional[Splimage] = None,
+        weight_map: Splimage | None = None,
         coords_attr: str = "adjusted_coords",
     ):
         """Initialize the regularizer.
@@ -67,8 +65,8 @@ class Regularizer(nn.Module):
     def forward(
         self,
         primitive: Primitive,
-        co: Optional[Float[Tensor, "N 2"]] = None,
-        weight_map: Optional[Splimage] = None,
+        co: Float[Tensor, "N 2"] | None = None,
+        weight_map: Splimage | None = None,
         **kwargs,
     ) -> Float[Tensor, ""]:
         """Compute the regularization, optionally weighted by ``weight_map``.

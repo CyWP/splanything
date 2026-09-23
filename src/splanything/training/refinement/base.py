@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import weakref
 from abc import ABC, abstractmethod
-from typing import Any, List, Optional
+from typing import Any
 
 from jaxtyping import Bool, Float
 from torch import Tensor
@@ -84,7 +84,7 @@ class RefinementRule(ABC):
     def __init__(
         self,
         interval: int = 1,
-        processors: Optional[List[CriterionProcessor]] = None,
+        processors: list[CriterionProcessor] | None = None,
         **kwargs,
     ):
         """
@@ -94,7 +94,7 @@ class RefinementRule(ABC):
                 to the criterion before ``judge``.
         """
         self.interval = interval
-        self.processors: List[CriterionProcessor] = (
+        self.processors: list[CriterionProcessor] = (
             [] if processors is None else list(processors)
         )
         self._calls: weakref.WeakKeyDictionary[Primitive, int] = (
@@ -194,7 +194,7 @@ class RefinementRule(ABC):
         """
         return self.judge(self.processed_criterion(primitive, **kwargs))
 
-    def __call__(self, primitive: Primitive, **kwargs) -> Optional[Any]:
+    def __call__(self, primitive: Primitive, **kwargs) -> Any | None:
         """Invoke the rule, gating on interval and ``can_apply``.
 
         Per-primitive ticks increment on every invocation. The rule
@@ -228,7 +228,7 @@ class FilterRule(RefinementRule, ABC):
     """
 
     @abstractmethod
-    def judge(self, criterion: Float[Tensor, "N ..."]) -> Optional[Bool[Tensor, "N"]]:
+    def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, N] | None:
         """Threshold the criterion into a keep mask.
 
         Args:
@@ -238,7 +238,7 @@ class FilterRule(RefinementRule, ABC):
             keep: Boolean mask (N,). True = KEEP, False = REMOVE.
         """
 
-    def log_result(self, result: Optional[Bool[Tensor, "N"]]) -> str:
+    def log_result(self, result: Bool[Tensor, N] | None) -> str:
         """Format the number of primitives marked for culling."""
         n = 0 if result is None else (~result).sum()
         return f"{self.__class__.__name__}: {n} primitives marked for filtering."
@@ -251,7 +251,7 @@ class SplitRule(RefinementRule, ABC):
     """
 
     @abstractmethod
-    def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, "N"]:
+    def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, N]:
         """Threshold the criterion into a split mask.
 
         Args:
@@ -261,7 +261,7 @@ class SplitRule(RefinementRule, ABC):
             split: Boolean mask (N,). True = SPLIT, False = IGNORE.
         """
 
-    def log_result(self, result: Optional[Bool[Tensor, "N"]]) -> str:
+    def log_result(self, result: Bool[Tensor, N] | None) -> str:
         """Format the number of primitives marked for splitting."""
         n = 0 if result is None else result.sum()
         return f"{self.__class__.__name__}: {n} primitives marked for splitting."

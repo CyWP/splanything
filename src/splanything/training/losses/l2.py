@@ -1,6 +1,7 @@
 """L2 (squared error) loss."""
 
-from typing import Literal, Optional
+from typing import Literal
+
 from jaxtyping import Float
 from torch import Tensor
 
@@ -19,7 +20,7 @@ class L2Loss(Loss):
     def __init__(
         self,
         target: Splimage,
-        weight_map: Optional[Splimage] = None,
+        weight_map: Splimage | None = None,
         reduction: Literal["mean", "sum", "none"] = "mean",
     ):
         """Initialize the loss.

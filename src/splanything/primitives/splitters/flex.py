@@ -1,9 +1,12 @@
 """Callable-based splitter."""
 
 from __future__ import annotations
-from torch import Tensor
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
 from jaxtyping import Float
-from typing import Callable, Tuple, TYPE_CHECKING
+from torch import Tensor
 
 from .base import Splitter
 
@@ -18,7 +21,7 @@ class FlexibleSplitter(Splitter):
         self,
         split_func: Callable[
             [str, Primitive, Float[Tensor, "N_split ..."]],
-            Tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]],
+            tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]],
         ],
     ):
         """Initialize the splitter.
@@ -31,7 +34,7 @@ class FlexibleSplitter(Splitter):
 
     def split_vals(
         self, name: str, primitive: Primitive, split_param: Float[Tensor, "N_split ..."]
-    ) -> Tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
+    ) -> tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
         """Compute child parameter values via the wrapped callable.
 
         Args:

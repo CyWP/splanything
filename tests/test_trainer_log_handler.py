@@ -18,11 +18,10 @@ from torch.optim import AdamW
 import splanything.training.trainer as trainer_mod
 from splanything.primitives import RadialFreqPrimitive
 from splanything.rendering import Sampler
-from splanything.training import Trainer, OptimizerWrapper
+from splanything.training import OptimizerWrapper, Trainer
 from splanything.training.losses import L2Loss
 from splanything.training.trainer import TrainerLogHandler
 from splanything.utils.img import Splimage
-
 
 # ---------------------------------------------------------------------------
 # Fixtures and helpers
@@ -188,7 +187,7 @@ class _NameExactFilter(logging.Filter):
         super().__init__()
         self.name = name
 
-    def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003
+    def filter(self, record: logging.LogRecord) -> bool:
         return record.name == self.name
 
 
@@ -228,7 +227,7 @@ def test_emit_does_not_crash_when_log_method_fails():
         logs = {}
         epoch = 1
 
-        def log(self, msg):  # noqa: D401
+        def log(self, msg):
             raise RuntimeError("boom")
 
     trainer = _make_minimal_trainer(torch.device("cpu"), name="robust")

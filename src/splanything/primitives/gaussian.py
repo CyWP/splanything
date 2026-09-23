@@ -1,12 +1,11 @@
 """Anisotropic 2D Gaussian primitive."""
 
-from typing import Tuple, Dict
 
 import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import Primitive, cached_property, ParamDef
+from .base import ParamDef, Primitive, cached_property
 from .splitters.base import Splitter
 
 
@@ -20,7 +19,7 @@ class GaussianSplitter(Splitter):
 
     def split_vals(
         self, name: str, primitive: Primitive, split_param: Float[Tensor, "N_split ..."]
-    ) -> Tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
+    ) -> tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
         """Compute child parameter values for instances being split.
 
         Args:
@@ -67,7 +66,7 @@ class GaussianPrimitive(Primitive):
     _sigma_cutoff = 2.5
 
     @property
-    def default_params(self) -> Dict[str, ParamDef]:
+    def default_params(self) -> dict[str, ParamDef]:
         """Parameter definitions for this primitive."""
         return dict(
             thetas=ParamDef(True, True, None),
@@ -80,12 +79,12 @@ class GaussianPrimitive(Primitive):
         )
 
     @property
-    def default_splitters(self) -> Dict[str, Splitter]:
+    def default_splitters(self) -> dict[str, Splitter]:
         """Default splitter: ``GaussianSplitter`` for all parameters."""
         return GaussianSplitter()
 
     @cached_property
-    def scales(self) -> Tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
+    def scales(self) -> tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:
@@ -108,7 +107,7 @@ class GaussianPrimitive(Primitive):
         return out
 
     @cached_property
-    def axes(self) -> Tuple[Float[Tensor, "N 2"], Float[Tensor, "N 2"]]:
+    def axes(self) -> tuple[Float[Tensor, "N 2"], Float[Tensor, "N 2"]]:
         """Compute gradient axes from rotation matrices.
 
         Returns:

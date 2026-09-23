@@ -1,10 +1,8 @@
 """Epoch-count loop control with optional tqdm progress bar."""
 
-from typing import List, Optional
 
+from ..stages import EPOCH_END, EPOCH_START
 from ..trainer import Trainer
-from ..stages import EPOCH_START, EPOCH_END
-
 from .base import Callback
 
 
@@ -17,9 +15,9 @@ class LoopControl(Callback):
     Stages: EPOCH_START, EPOCH_END
     """
 
-    _stages: List[str] = [EPOCH_START, EPOCH_END]
+    _stages: list[str] = [EPOCH_START, EPOCH_END]
 
-    def __init__(self, epochs: Optional[int] = None):
+    def __init__(self, epochs: int | None = None):
         """Initialize loop control.
 
         Args:

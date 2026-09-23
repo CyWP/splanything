@@ -11,7 +11,7 @@ from .map_processor import MapCriterionProcessor
 from .reduction import CriterionReduction
 
 __all__ = [
-    "MapCriterionProcessor",
-    "FlexibleCriterionProcessor",
     "CriterionReduction",
+    "FlexibleCriterionProcessor",
+    "MapCriterionProcessor",
 ]

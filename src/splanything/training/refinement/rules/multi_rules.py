@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Callable, List, Literal, Optional
+from collections.abc import Callable
+from typing import Literal
 
 import torch
 from jaxtyping import Bool, Float
@@ -47,7 +48,7 @@ class MultiFilterRule(FilterRule):
 
     def __init__(
         self,
-        rules: List[FilterRule],
+        rules: list[FilterRule],
         mode: Literal["AND", "OR", "XOR", "NAND", "NOR", "XNOR"] = "AND",
         interval: int = 1,
     ):
@@ -83,7 +84,7 @@ class MultiFilterRule(FilterRule):
         for rule in self.rules:
             rule.unregister(primitive)
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N"]:
+    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
         """Placeholder criterion; combination happens in ``apply``.
 
         Args:
@@ -94,11 +95,11 @@ class MultiFilterRule(FilterRule):
         """
         return torch.ones(len(primitive), device=primitive.device, dtype=torch.bool)
 
-    def judge(self, criterion: Float[Tensor, "N"]) -> Optional[Bool[Tensor, "N"]]:
+    def judge(self, criterion: Float[Tensor, N]) -> Bool[Tensor, N] | None:
         """Return the criterion unchanged (unused by ``apply``)."""
         return criterion
 
-    def apply(self, primitive: Primitive, **kwargs) -> Optional[Bool[Tensor, "N"]]:
+    def apply(self, primitive: Primitive, **kwargs) -> Bool[Tensor, N] | None:
         """Invoke child rules and combine their keep masks.
 
         Args:
@@ -107,7 +108,7 @@ class MultiFilterRule(FilterRule):
         Returns:
             Combined keep mask (N,), or None if no child fired.
         """
-        masks: List[Bool[Tensor, "N"]] = []
+        masks: list[Bool[Tensor, N]] = []
         for rule in self.rules:
             mask = rule(primitive, **kwargs)
             if mask is not None:
@@ -139,7 +140,7 @@ class MultiSplitRule(SplitRule):
 
     def __init__(
         self,
-        rules: List[SplitRule],
+        rules: list[SplitRule],
         mode: Literal["AND", "OR", "XOR", "NAND", "NOR", "XNOR"] = "OR",
         interval: int = 1,
     ):
@@ -175,7 +176,7 @@ class MultiSplitRule(SplitRule):
         for rule in self.rules:
             rule.unregister(primitive)
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N"]:
+    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
         """Placeholder criterion; combination happens in ``apply``.
 
         Args:
@@ -186,11 +187,11 @@ class MultiSplitRule(SplitRule):
         """
         return torch.ones(len(primitive), device=primitive.device, dtype=torch.bool)
 
-    def judge(self, criterion: Float[Tensor, "N"]) -> Bool[Tensor, "N"]:
+    def judge(self, criterion: Float[Tensor, N]) -> Bool[Tensor, N]:
         """Return the criterion unchanged (unused by ``apply``)."""
         return criterion > 0
 
-    def apply(self, primitive: Primitive, **kwargs) -> Bool[Tensor, "N"]:
+    def apply(self, primitive: Primitive, **kwargs) -> Bool[Tensor, N]:
         """Invoke child rules and combine their split masks.
 
         Args:
@@ -199,7 +200,7 @@ class MultiSplitRule(SplitRule):
         Returns:
             Combined split mask (N,); all-False if no child fired.
         """
-        masks: List[Bool[Tensor, "N"]] = []
+        masks: list[Bool[Tensor, N]] = []
         for rule in self.rules:
             mask = rule(primitive, **kwargs)
             if mask is not None:

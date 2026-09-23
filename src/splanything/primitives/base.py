@@ -6,24 +6,24 @@ import copy
 import functools
 import logging
 import math
+from collections.abc import ItemsView
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Dict, ItemsView, List, Optional, Set, TYPE_CHECKING
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import torch
-import torch.nn as nn
 from jaxtyping import Bool, Float, Integer, Shaped
-from torch import Tensor
+from torch import Tensor, nn
 
-from ..rendering.sample_output import SampleOutput
 from ..rendering.processors.base import SampleProcessor
+from ..rendering.sample_output import SampleOutput
 from .initializers.base import Initializer
 from .splitters.base import Splitter
 
 if TYPE_CHECKING:
+    from ..training.refinement.base import FilterRule, SplitRule
     from ..training.regularizers.base import Regularizer
-    from ..training.refinement.base import SplitRule, FilterRule
 
 _logger = logging.getLogger(__name__)
 
@@ -105,11 +105,11 @@ class ParamDef:
 
     batched: bool
     trainable: bool
-    channels: Optional[Tuple[int]] = None
+    channels: Tuple[int] | None = None
     lr_mod: float = 1.0
     scalable: bool = False
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize the ParamDef fields.
 
         Returns:
@@ -159,13 +159,13 @@ class Primitive(nn.Module):
     def __init__(
         self,
         size: int = 1,
-        initializers: Optional[Dict[str, Initializer] | Initializer] = None,
-        splitters: Optional[Dict[str, Splitter] | Splitter] = None,
-        param_defs: Optional[Dict[str, ParamDef]] = None,
-        filter_rules: Optional[List[FilterRule]] = None,
-        split_rules: Optional[List[SplitRule]] = None,
-        sample_processors: Optional[List[SampleProcessor]] = None,
-        regularizers: Optional[Dict[str, Tuple[Regularizer, float]]] = None,
+        initializers: dict[str, Initializer] | Initializer | None = None,
+        splitters: dict[str, Splitter] | Splitter | None = None,
+        param_defs: dict[str, ParamDef] | None = None,
+        filter_rules: list[FilterRule] | None = None,
+        split_rules: list[SplitRule] | None = None,
+        sample_processors: list[SampleProcessor] | None = None,
+        regularizers: dict[str, Tuple[Regularizer, float]] | None = None,
     ):
         """
         Args:
@@ -187,16 +187,16 @@ class Primitive(nn.Module):
         if size < 1:
             raise ValueError("Size cannot be null or negative.")
         self.size = size
-        self._batched_params: Set[str] = set()
-        self._stable_params: Set[str] = set()
-        self._scalable_params: Set[str] = set()
-        self._context_masks: List[Bool[Tensor, "N"]] = []
-        self._property_cache: Dict[str, Any] = {}
+        self._batched_params: set[str] = set()
+        self._stable_params: set[str] = set()
+        self._scalable_params: set[str] = set()
+        self._context_masks: list[Bool[Tensor, N]] = []
+        self._property_cache: dict[str, Any] = {}
         self._cache_active: bool = False
         self._split_rules = []
         self._filter_rules = []
         self._lr_modifiers = {}
-        self._param_defs: Dict[str, ParamDef] = {}
+        self._param_defs: dict[str, ParamDef] = {}
         self._sample_processors = []
         self._regularizers = {}
         self.register_buffer("_aspect_ratio", torch.tensor(1.0))
@@ -217,7 +217,7 @@ class Primitive(nn.Module):
         self._register_splitters(splitters)
 
     @property
-    def default_params(self) -> Dict[str, ParamDef]:
+    def default_params(self) -> dict[str, ParamDef]:
         """ParamDefs every concrete primitive must declare.
 
         Raises:
@@ -226,17 +226,17 @@ class Primitive(nn.Module):
         raise NotImplementedError()
 
     @property
-    def default_initializers(self) -> Dict[str, Initializer] | Initializer:
+    def default_initializers(self) -> dict[str, Initializer] | Initializer:
         """Per-parameter initializer overrides; empty dict falls back to ``Initializer()``."""
         return {}
 
     @property
-    def default_splitters(self) -> Dict[str, Splitter] | Splitter:
+    def default_splitters(self) -> dict[str, Splitter] | Splitter:
         """Per-parameter splitter overrides; empty dict falls back to ``Splitter()``."""
         return {}
 
     def _register_initializers(
-        self, overrides: Optional[Dict[str, Initializer] | Initializer] = None
+        self, overrides: dict[str, Initializer] | Initializer | None = None
     ):
         if isinstance(overrides, Initializer):
             self._initializers = {
@@ -258,7 +258,7 @@ class Primitive(nn.Module):
         }
 
     def _register_splitters(
-        self, overrides: Optional[Dict[str, Splitter] | Splitter] = None
+        self, overrides: dict[str, Splitter] | Splitter | None = None
     ):
         if isinstance(overrides, Splitter):
             self._splitters = {name: overrides for name in self._default_params.keys()}
@@ -275,8 +275,8 @@ class Primitive(nn.Module):
 
     def _register_params(
         self,
-        initializers: Dict[str, Initializer],
-        overrides: Optional[Dict[str, ParamDef]] = None,
+        initializers: dict[str, Initializer],
+        overrides: dict[str, ParamDef] | None = None,
     ):
         params = (
             self.default_params
@@ -316,7 +316,7 @@ class Primitive(nn.Module):
         raise RuntimeError("Module has no parameters or buffers")
 
     @contextmanager
-    def masked(self, mask: Bool[Tensor, "N"]):
+    def masked(self, mask: Bool[Tensor, N]):
         """Context manager for implicit masking of batched parameters.
 
         When active, accessing batched parameters returns masked versions.
@@ -450,7 +450,7 @@ class Primitive(nn.Module):
         return coords
 
     @torch.no_grad()
-    def update_paramdefs(self, overrides: Dict[str, ParamDef]):
+    def update_paramdefs(self, overrides: dict[str, ParamDef]):
         """Update ParamDefs after initialization.
 
         Args:
@@ -595,7 +595,7 @@ class Primitive(nn.Module):
         else:
             self.register_buffer(name, param)
 
-    def update_parameters(self, updates: Dict[str, Tensor]):
+    def update_parameters(self, updates: dict[str, Tensor]):
         """Update parameters with new tensors.
 
         Replaces parameters with new tensors. After update, validates that
@@ -622,7 +622,7 @@ class Primitive(nn.Module):
 
     @nomask
     @torch.no_grad()
-    def update_params(self, initializers: Initializer | Dict[str, Initializer]):
+    def update_params(self, initializers: Initializer | dict[str, Initializer]):
         """Re-initialize parameter values using the given initializers.
 
         Args:
@@ -653,7 +653,7 @@ class Primitive(nn.Module):
             raw.copy_(init(name, size, channels))
 
     @nomask
-    def state_dict(self, *args, **kwargs) -> Dict[str, Any]:
+    def state_dict(self, *args, **kwargs) -> dict[str, Any]:
         """Return state dict with class name for serialization."""
         state = super().state_dict(*args, **kwargs)
         state["_class"] = self.__class__.__name__.lower()
@@ -691,7 +691,7 @@ class Primitive(nn.Module):
                 f"All batched parameters must have the same size in dim 0."
             )
 
-    def __getitem__(self, key: Bool[Tensor, "N"]) -> Primitive:
+    def __getitem__(self, key: Bool[Tensor, N]) -> Primitive:
         """Index retrieval returning new object.
 
         Creates a new primitive containing only elements matching key.
@@ -725,9 +725,9 @@ class Primitive(nn.Module):
     def patch_mask(
         self,
         centers: Float[Tensor, "P 2"],
-        patch_sizes: Integer[Tensor, "P"],
-        H: Integer[Tensor, "P"],
-        W: Integer[Tensor, "P"],
+        patch_sizes: Integer[Tensor, P],
+        H: Integer[Tensor, P],
+        W: Integer[Tensor, P],
     ) -> Bool[Tensor, "P N"]:
         """Compute mask for valid patches at given centers.
 
@@ -746,15 +746,15 @@ class Primitive(nn.Module):
     def _raw_patch_mask(
         self,
         centers: Float[Tensor, "P 2"],
-        patch_sizes: Integer[Tensor, "P"],
-        H: Integer[Tensor, "P"],
-        W: Integer[Tensor, "P"],
+        patch_sizes: Integer[Tensor, P],
+        H: Integer[Tensor, P],
+        W: Integer[Tensor, P],
     ) -> Bool[Tensor, "P N"]:
         raise NotImplementedError()
 
     @nomask
     @torch.no_grad()
-    def filter(self, idx: Bool[Tensor, "N"]) -> Primitive:
+    def filter(self, idx: Bool[Tensor, N]) -> Primitive:
         """In-place index selection of batched elements.
 
         Filters primitive parameters to keep only elements matching ``idx``.
@@ -779,7 +779,7 @@ class Primitive(nn.Module):
 
     @nomask
     @torch.no_grad()
-    def split(self, idx: Bool[Tensor, "N"]) -> Primitive:
+    def split(self, idx: Bool[Tensor, N]) -> Primitive:
         """Split instances at given indices"""
         updates = dict()
         for name, param in self.batched_parameters():
@@ -879,7 +879,7 @@ class Primitive(nn.Module):
         return self
 
     @classmethod
-    def cat(cls, primitives: List[Primitive]) -> Primitive:
+    def cat(cls, primitives: list[Primitive]) -> Primitive:
         """Concatenate primitives into a new instance of ``cls``.
 
         Args:
@@ -894,7 +894,7 @@ class Primitive(nn.Module):
         return prim
 
     @nomask
-    def param_groups(self) -> List[Dict[str, nn.Parameter]]:
+    def param_groups(self) -> list[dict[str, nn.Parameter]]:
         """Build optimizer param groups for all trainable parameters.
 
         Returns:
@@ -933,7 +933,7 @@ class Primitive(nn.Module):
         """
         return {name: self.__getattr__(name) for name in self._stable_params}.items()
 
-    def named_grads(self) -> ItemsView[str, Float[Tensor, "..."]]:
+    def named_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
         """Get named gradients.
 
         Returns:
@@ -946,7 +946,7 @@ class Primitive(nn.Module):
         }
         return grad.items()
 
-    def batched_grads(self) -> ItemsView[str, Float[Tensor, "..."]]:
+    def batched_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
         """Get gradients with batch dimension.
 
         Returns:
@@ -967,7 +967,7 @@ class Primitive(nn.Module):
                 grads[name] = grad
         return grads.items()
 
-    def stable_grads(self) -> ItemsView[str, Float[Tensor, "..."]]:
+    def stable_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
         """Get gradients with batch dimension.
 
         Returns:
@@ -1016,7 +1016,7 @@ class Primitive(nn.Module):
         """
         self._regularizers[name] = (reg, weight)
 
-    def compute_regularization(self) -> Dict[str, Float[Tensor, ""]]:
+    def compute_regularization(self) -> dict[str, Float[Tensor, ""]]:
         """Evaluate all attached regularizers.
 
         Returns:
@@ -1029,7 +1029,7 @@ class Primitive(nn.Module):
 
     @nomask
     @torch.no_grad()
-    def check_filter(self) -> Optional[Bool[Tensor, "N"]]:
+    def check_filter(self) -> Bool[Tensor, N] | None:
         """Run all filter rules and combine their keep masks.
 
         Mask-independent: rules always evaluate on the full, unmasked
@@ -1055,7 +1055,7 @@ class Primitive(nn.Module):
 
     @nomask
     @torch.no_grad()
-    def check_split(self) -> Optional[Bool[Tensor, "N"]]:
+    def check_split(self) -> Bool[Tensor, N] | None:
         """Run all split rules and combine their split masks.
 
         Mask-independent, like ``check_filter``: the returned mask is sized
@@ -1095,7 +1095,7 @@ class Primitive(nn.Module):
         unexpected_keys,
         error_msgs,
     ):
-        restored_pds: Dict[str, dict] = {}
+        restored_pds: dict[str, dict] = {}
         for meta in ("_class", "_size", "_param_defs"):
             key = prefix + meta
             data = state_dict.pop(key, None)

@@ -1,12 +1,13 @@
 """Criterion processor sampling a spatial map at primitive coordinates."""
 
-from torch import Tensor
-from jaxtyping import Float
-from typing import Callable, Optional
+from collections.abc import Callable
 
-from ..base import CriterionProcessor, RefinementRule
+from jaxtyping import Float
+from torch import Tensor
+
 from ....primitives.base import Primitive
 from ....utils.img import Splimage
+from ..base import CriterionProcessor, RefinementRule
 
 
 class MapCriterionProcessor(CriterionProcessor):
@@ -32,9 +33,8 @@ class MapCriterionProcessor(CriterionProcessor):
         self,
         map: Splimage,
         coords_attr: str = "adjusted_coords",
-        proc_fn: Optional[
-            Callable[Float[Tensor, "N ..."], Float[Tensor, "N ..."]]
-        ] = None,
+        proc_fn: Callable[[Float[Tensor, "N ..."]], Float[Tensor, "N ..."]]
+        | None = None,
     ):
         """
         Args:

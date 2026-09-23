@@ -2,13 +2,11 @@
 
 from collections import defaultdict
 from logging import getLogger
-from typing import Any, Dict, List
+from typing import Any
 
 import torch
-import torch.optim as optim
-import torch.nn as nn
-from torch import Tensor
 from jaxtyping import Bool
+from torch import Tensor, nn, optim
 
 from ..primitives.base import Primitive
 
@@ -37,7 +35,7 @@ def _resolve_subparam_key(name: str, keep_mask) -> "str | None":
     """
     if not isinstance(keep_mask, dict):
         return None
-    bare_name = name[len(CHILD_SEP) :] if name.startswith(CHILD_SEP) else name
+    bare_name = name.removeprefix(CHILD_SEP)
     if bare_name in keep_mask and not bare_name.startswith(CHILD_SEP):
         return bare_name
     if SUBPARAM_SEP in bare_name:
@@ -156,7 +154,7 @@ class OptimizerWrapper:
                 ``params`` is ignored and replaced by ``param_groups``.
         """
         self._optimizer_class = optimizer_class
-        self._reinit_kwargs: Dict[str, Any] = {
+        self._reinit_kwargs: dict[str, Any] = {
             k: v for k, v in kwargs.items() if k not in _REINIT_IGNORED_KWARGS
         }
         self.reinit(primitive.param_groups())
@@ -174,7 +172,7 @@ class OptimizerWrapper:
             return lr
         return lr / lr_mod
 
-    def reinit(self, param_groups: List[Dict[str, nn.Parameter]]) -> None:
+    def reinit(self, param_groups: list[dict[str, nn.Parameter]]) -> None:
         """Reinitialize optimizer with new parameters.
 
         Args:
@@ -213,8 +211,8 @@ class OptimizerWrapper:
 
     def filter(
         self,
-        new_param_groups: List[Dict[str, nn.Parameter | Any]],
-        keep_mask: Bool[Tensor, "N"] | Dict[str, Bool[Tensor, "N"]],
+        new_param_groups: list[dict[str, nn.Parameter | Any]],
+        keep_mask: Bool[Tensor, "N"] | dict[str, Bool[Tensor, "N"]],
     ) -> None:
         """
         Filter optimizer state after parameter culling.
@@ -322,8 +320,8 @@ class OptimizerWrapper:
 
     def split(
         self,
-        new_param_groups: List[Dict[str, nn.Parameter | Any]],
-        split_mask: Bool[Tensor, "N"] | Dict[str, Bool[Tensor, "N"]],
+        new_param_groups: list[dict[str, nn.Parameter | Any]],
+        split_mask: Bool[Tensor, "N"] | dict[str, Bool[Tensor, "N"]],
     ) -> None:
         """Expand optimizer state after parameter splitting/cloning.
 

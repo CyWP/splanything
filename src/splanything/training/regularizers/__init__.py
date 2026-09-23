@@ -7,9 +7,9 @@ from .attr_range import AttributeRange
 from .base import Regularizer
 
 __all__ = [
-    "Regularizer",
     "AttributeAttractor",
     "AttributeMap",
     "AttributeProximity",
     "AttributeRange",
+    "Regularizer",
 ]

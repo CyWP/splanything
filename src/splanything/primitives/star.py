@@ -1,14 +1,14 @@
 """Star-shaped primitive with angular ray falloff."""
 
 from __future__ import annotations
-from typing import Tuple, Dict
 
 import math
+
 import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import Primitive, cached_property, ParamDef
+from .base import ParamDef, Primitive, cached_property
 
 
 class StarPrimitive(Primitive):
@@ -50,7 +50,7 @@ class StarPrimitive(Primitive):
         super().__init__(size=size, **kwargs)
 
     @property
-    def default_params(self) -> Dict[str, ParamDef]:
+    def default_params(self) -> dict[str, ParamDef]:
         """Parameter definitions for this primitive."""
         return dict(
             centroids=ParamDef(True, True, (2,), 0.5),
@@ -62,7 +62,7 @@ class StarPrimitive(Primitive):
         )
 
     @cached_property
-    def ranges(self) -> Tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
+    def ranges(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
         """Sorted absolute extents per primitive.
 
         Returns:
@@ -75,17 +75,17 @@ class StarPrimitive(Primitive):
         return rng_min, rng_max
 
     @cached_property
-    def rng_1(self) -> Tuple[Float[Tensor, "N"]]:
+    def rng_1(self) -> tuple[Float[Tensor, N]]:
         """Minimum of the two absolute ranges (N,)."""
         return self.ranges[0]
 
     @cached_property
-    def rng_2(self) -> Tuple[Float[Tensor, "N"]]:
+    def rng_2(self) -> tuple[Float[Tensor, N]]:
         """Maximum of the two absolute ranges (N,)."""
         return self.ranges[1]
 
     @cached_property
-    def axes(self) -> Tuple[Float[Tensor, "N 2"], Float[Tensor, "N 2"]]:
+    def axes(self) -> tuple[Float[Tensor, "N 2"], Float[Tensor, "N 2"]]:
         """Perpendicular axes from the star rotation.
 
         Returns:
@@ -115,12 +115,12 @@ class StarPrimitive(Primitive):
         )
 
     @cached_property
-    def areas(self) -> Float[Tensor, "N"]:
+    def areas(self) -> Float[Tensor, N]:
         """Approximate area of each primitive (2 * |range_1 * range_2|)."""
         return (2 * self.range_1 * self.range_2).abs()
 
     @cached_property
-    def scales(self) -> Tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
+    def scales(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:
@@ -132,9 +132,9 @@ class StarPrimitive(Primitive):
     def _raw_patch_mask(
         self,
         centers: Float[Tensor, "P 2"],
-        patch_sizes: Integer[Tensor, "P"],
-        H: Integer[Tensor, "P"],
-        W: Integer[Tensor, "P"],
+        patch_sizes: Integer[Tensor, P],
+        H: Integer[Tensor, P],
+        W: Integer[Tensor, P],
     ) -> Bool[Tensor, "P N"]:
         rng = torch.maximum(self.range_1, self.range_2)
         unit_patches = patch_sizes / torch.minimum(H, W)

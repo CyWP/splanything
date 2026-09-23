@@ -1,10 +1,9 @@
 """Base class for image-level loss functions."""
 
-from typing import Literal, Optional
+from typing import Literal
 
-import torch.nn as nn
 from jaxtyping import Float
-from torch import Tensor
+from torch import Tensor, nn
 
 from ...utils.img import Splimage
 
@@ -36,7 +35,7 @@ class Loss(nn.Module):
 
     def __init__(
         self,
-        weight_map: Optional[Splimage] = None,
+        weight_map: Splimage | None = None,
         reduction: Literal["mean", "sum", "none"] = "mean",
     ):
         """Initialize the loss.

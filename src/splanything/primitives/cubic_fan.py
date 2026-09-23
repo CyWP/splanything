@@ -1,13 +1,12 @@
 """Cubic fan primitive: oriented two-color gradient fans."""
 
 from __future__ import annotations
-from typing import Tuple
 
 import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import Primitive, ParamDef, cached_property
+from .base import ParamDef, Primitive, cached_property
 from .splitters.base import Splitter
 
 
@@ -21,7 +20,7 @@ class CubicFanSplitter(Splitter):
 
     def split_vals(
         self, name: str, primitive: Primitive, split_param: Float[Tensor, "N_split ..."]
-    ) -> Tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
+    ) -> tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
         """Compute child parameter values for instances being split.
 
         Args:
@@ -91,7 +90,7 @@ class CubicFanPrimitive(Primitive):
         return CubicFanSplitter()
 
     @cached_property
-    def axes(self) -> Tuple[Float[Tensor, "N 2"], Float[Tensor, "N 2"]]:
+    def axes(self) -> tuple[Float[Tensor, "N 2"], Float[Tensor, "N 2"]]:
         """Compute gradient axes from rotation matrices.
 
         Returns:
@@ -118,7 +117,7 @@ class CubicFanPrimitive(Primitive):
         return out
 
     @cached_property
-    def areas(self) -> Float[Tensor, "N"]:
+    def areas(self) -> Float[Tensor, N]:
         """Approximate area of each primitive for normalization.
 
         Returns:
@@ -127,7 +126,7 @@ class CubicFanPrimitive(Primitive):
         return torch.maximum(self.range_1, self.range_2) ** 2 * 4
 
     @cached_property
-    def scales(self) -> Tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
+    def scales(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:
@@ -139,9 +138,9 @@ class CubicFanPrimitive(Primitive):
     def _raw_patch_mask(
         self,
         centers: Float[Tensor, "P 2"],
-        patch_sizes: Integer[Tensor, "P"],
-        H: Integer[Tensor, "P"],
-        W: Integer[Tensor, "P"],
+        patch_sizes: Integer[Tensor, P],
+        H: Integer[Tensor, P],
+        W: Integer[Tensor, P],
     ) -> Bool[Tensor, "P N"]:
         range_max = torch.maximum(self.range_1, self.range_2)
         unit_patches = patch_sizes / torch.minimum(H, W)

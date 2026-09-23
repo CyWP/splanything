@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Iterator, Optional, Tuple, TYPE_CHECKING
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
 import torch
 from jaxtyping import Bool, Float
@@ -43,9 +44,9 @@ class Sampler:
         H: int,
         W: int,
         patch_size: int = 32,
-        max_batch: Optional[int] = None,
-        rasterizer: Optional[Rasterizer] = None,
-        padding: Tuple[int, int, int, int] = (0, 0, 0, 0),
+        max_batch: int | None = None,
+        rasterizer: Rasterizer | None = None,
+        padding: tuple[int, int, int, int] = (0, 0, 0, 0),
         low_vram: bool = False,
         device: torch.device = torch.device("cpu"),
     ):
@@ -73,7 +74,7 @@ class Sampler:
         self.padding = padding
 
     def set_patch_size(
-        self, patch_size: int, padding: Tuple[int, int, int, int] = (0, 0, 0, 0)
+        self, patch_size: int, padding: tuple[int, int, int, int] = (0, 0, 0, 0)
     ):
         """Set the patch size and rebuild the patch coordinate grids.
 
@@ -87,7 +88,7 @@ class Sampler:
             self.H, self.W, device=self.device, patch_size=patch_size, padding=padding
         )
 
-    def set_padding(self, padding: Tuple[int, int, int, int]):
+    def set_padding(self, padding: tuple[int, int, int, int]):
         """Change the padding and rebuild the patch coordinate grids.
 
         Args:
@@ -110,7 +111,7 @@ class Sampler:
         return self
 
     @property
-    def padded_dims(self) -> Tuple[int, int]:
+    def padded_dims(self) -> tuple[int, int]:
         """Image dimensions including padding.
 
         Returns:
@@ -128,7 +129,7 @@ class Sampler:
 
     def samples(
         self, p: Primitive, verbose: bool = False
-    ) -> Iterator[Tuple[Float[Tensor, "S C"], Float[Tensor, "S 2"]]]:
+    ) -> Iterator[tuple[Float[Tensor, "S C"], Float[Tensor, "S 2"]]]:
         """Yield rasterized sample batches with their coordinates.
 
         Args:
@@ -163,7 +164,7 @@ class Sampler:
         W = torch.full((P,), self.W, dtype=torch.long, device=patches.device)
         patch_masks = p.patch_mask(centers, patch_sizes, H, W)  # [P, N]
 
-        def _compute_patch(batch: Float[Tensor, "S 2"], mask: Bool[Tensor, "N"]):
+        def _compute_patch(batch: Float[Tensor, "S 2"], mask: Bool[Tensor, N]):
             nonlocal p
             nonlocal rasterizer
             with p.masked(mask):
@@ -226,8 +227,8 @@ class Sampler:
     def rasterize(
         self,
         p: Primitive,
-        max_batch: Optional[int] = None,
-        low_vram: Optional[bool] = None,
+        max_batch: int | None = None,
+        low_vram: bool | None = None,
         verbose: bool = False,
     ) -> Float[Tensor, "B C H W"]:
         """Rasterize the primitive to a full (padded) image.
@@ -273,8 +274,8 @@ class Sampler:
     def render(
         self,
         p: Primitive,
-        max_batch: Optional[int] = None,
-        low_vram: Optional[bool] = None,
+        max_batch: int | None = None,
+        low_vram: bool | None = None,
         verbose: bool = False,
     ) -> Splimage:
         """Rasterize the primitive and wrap the result in a Splimage.
@@ -298,9 +299,9 @@ class Sampler:
         H: int,
         W: int,
         patch_size: int = 32,
-        max_batch: Optional[int] = None,
-        rasterizer: Optional[Rasterizer] = None,
-        padding: Tuple[int, int, int, int] = (0, 0, 0, 0),
+        max_batch: int | None = None,
+        rasterizer: Rasterizer | None = None,
+        padding: tuple[int, int, int, int] = (0, 0, 0, 0),
         device: torch.device = torch.device("cpu"),
     ) -> Sampler:
         """Create a sampler configured for training-time rendering.

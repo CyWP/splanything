@@ -1,14 +1,15 @@
 """Target-color proximity weight modulation processor."""
 
 from __future__ import annotations
+
 from typing import TYPE_CHECKING
 
 import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from .base import SampleProcessor
 from ..sample_output import SampleOutput
+from .base import SampleProcessor
 
 if TYPE_CHECKING:
     from ...primitives.base import Primitive

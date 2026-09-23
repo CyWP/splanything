@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Literal
 
 import torch
 from jaxtyping import Bool, Float
@@ -49,8 +49,8 @@ class PrimitiveCeiling(FilterRule):
         self,
         max_length: int,
         strategy: Literal["stochastic", "map", "map_stochastic", "rule"] = "stochastic",
-        map: Optional[Splimage] = None,
-        rule: Optional[FilterRule] = None,
+        map: Splimage | None = None,
+        rule: FilterRule | None = None,
         descending: bool = False,
         coords_attr: str = "adjusted_coords",
         interval: int = 1,
@@ -96,7 +96,7 @@ class PrimitiveCeiling(FilterRule):
         """Only fire when the primitive actually exceeds the ceiling."""
         return len(primitive) > self.max_length
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N"]:
+    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
         """Compute per-primitive score used to rank cull candidates.
 
         Returns a tensor of length ``N`` with one score per primitive.
@@ -128,7 +128,7 @@ class PrimitiveCeiling(FilterRule):
 
         raise RuntimeError(f"Unhandled strategy '{self.strategy}'.")
 
-    def judge(self, criterion: Float[Tensor, "N"]) -> Bool[Tensor, "N"]:
+    def judge(self, criterion: Float[Tensor, N]) -> Bool[Tensor, N]:
         """Drop the bottom (or top) ``k = N - max_length`` scores.
 
         Args:

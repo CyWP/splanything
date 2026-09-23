@@ -1,42 +1,40 @@
 import argparse
-import torch
-import math
-from torch.optim import AdamW
-from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
 from pathlib import Path
 
-from splanything.training import Trainer, OptimizerWrapper
+import torch
+from torch.optim import AdamW
+from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
+
 from splanything.primitives import PolygonPrimitive
 from splanything.primitives.initializers import MappedInitializer
+from splanything.rendering import SampleOutput, Sampler
+from splanything.rendering.processors import (
+    ColorSkewSampleProcessor,
+    FlexibleSampleProcessor,
+    MappedSampleProcessor,
+    MultiSampleProcessor,
+)
+from splanything.rendering.rasterizers import (
+    ProbabilisticRasterizer,
+)
+from splanything.training import OptimizerWrapper, Trainer
 from splanything.training.callbacks import (
     PreviewWindow,
     StatsPanel,
 )
+from splanything.training.losses import L2Loss
 from splanything.training.refinement.rules import (
-    ThresholdFilter,
-    ThresholdSplit,
     GradSplit,
     MapSplit,
     PrimitiveCeiling,
+    ThresholdFilter,
+    ThresholdSplit,
 )
-from splanything.training.losses import L2Loss, SSIMLoss
 from splanything.training.regularizers import (
-    AttributeRange,
     AttributeMap,
+    AttributeRange,
 )
-from splanything.utils.img import ImgUtils, Splimage
-from splanything.rendering import Sampler, SampleOutput
-from splanything.rendering.processors import (
-    FlexibleSampleProcessor,
-    MultiSampleProcessor,
-    ColorSkewSampleProcessor,
-    MappedSampleProcessor,
-)
-from splanything.rendering.rasterizers import (
-    ProbabilisticRasterizer,
-    WeightedRasterizer,
-    MultiRasterizer,
-)
+from splanything.utils.img import Splimage
 
 # Device and output folder: checkpoints, previews and the final render are
 # saved under base_folder / run_name.

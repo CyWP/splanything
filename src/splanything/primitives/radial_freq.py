@@ -3,14 +3,10 @@
 import math
 
 import torch
-
-from typing import Tuple, Dict
-
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import Primitive, cached_property, ParamDef
-
+from .base import ParamDef, Primitive, cached_property
 from .initializers.base import Initializer
 
 
@@ -18,7 +14,7 @@ class RadialFreqInitializer(Initializer):
     """Initializer sampling ``freq`` and ``floor`` for radial frequency splats."""
 
     def init_param(
-        self, name: str, param_shape: Tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], batched: bool
     ) -> Float[Tensor, "N ..."]:
         """Initialize a parameter tensor.
 
@@ -59,7 +55,7 @@ class RadialFreqPrimitive(Primitive):
     _sigma_cutoff = 2.5
 
     @property
-    def default_params(self) -> Dict[str, ParamDef]:
+    def default_params(self) -> dict[str, ParamDef]:
         """Parameter definitions for this primitive."""
         return dict(
             thetas=ParamDef(True, True, None),
@@ -73,12 +69,12 @@ class RadialFreqPrimitive(Primitive):
         )
 
     @property
-    def default_initializers(self) -> Dict[str, Initializer] | Initializer:
+    def default_initializers(self) -> dict[str, Initializer] | Initializer:
         """Default initializer: ``RadialFreqInitializer`` for all parameters."""
         return RadialFreqInitializer()
 
     @cached_property
-    def scales(self) -> Tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
+    def scales(self) -> tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:

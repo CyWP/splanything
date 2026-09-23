@@ -12,6 +12,6 @@ __all__ = [
     "LoopControl",
     "PreviewWindow",
     "PrimitiveCheckpoint",
-    "StatsPanel",
     "PrimitiveSave",
+    "StatsPanel",
 ]

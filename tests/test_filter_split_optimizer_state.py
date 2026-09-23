@@ -40,7 +40,6 @@ from splanything.primitives import (
 )
 from splanything.training import OptimizerWrapper
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

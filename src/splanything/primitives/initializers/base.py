@@ -1,9 +1,9 @@
 """Initializers creating initial parameter tensors for primitives."""
 
+
 import torch
-from torch import Tensor
-from typing import Tuple, Optional
 from jaxtyping import Float
+from torch import Tensor
 
 
 class Initializer:
@@ -16,7 +16,7 @@ class Initializer:
     """
 
     def init_param(
-        self, name: str, param_shape: Tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], batched: bool
     ) -> Float[Tensor, "N ..."] | Float[Tensor, "..."]:
         """Initialize a parameter tensor based on its name.
 
@@ -55,7 +55,7 @@ class Initializer:
         return torch.randn(param_shape)
 
     def __call__(
-        self, name: str, size: int, channels: Optional[Tuple[int]] = None
+        self, name: str, size: int, channels: tuple[int] | None = None
     ) -> Float[Tensor, "Size ..."]:
         """Validate inputs, build the parameter shape, and initialize it.
 

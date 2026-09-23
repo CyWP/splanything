@@ -1,13 +1,12 @@
 """Regularizer soft-clipping an attribute to a range or target."""
 
-from typing import Optional
 
 import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import Splimage
 from ...primitives.base import Primitive
+from ...utils.img import Splimage
 from .base import Regularizer
 
 
@@ -37,10 +36,10 @@ class AttributeRange(Regularizer):
     def __init__(
         self,
         attr_name: str,
-        min: Optional[float | Float[Tensor, "..."]] = None,
-        max: Optional[float | Float[Tensor, "..."]] = None,
-        target: Optional[float | Float[Tensor, "..."]] = None,
-        weight_map: Optional[Splimage] = None,
+        min: float | Float[Tensor, "..."] | None = None,
+        max: float | Float[Tensor, "..."] | None = None,
+        target: float | Float[Tensor, "..."] | None = None,
+        weight_map: Splimage | None = None,
     ):
         """Initialize the regularizer.
 

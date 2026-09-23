@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import math
-from typing import Dict, Tuple
 
 import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import Primitive, cached_property, ParamDef
+from .base import ParamDef, Primitive, cached_property
 
 
 class PolygonPrimitive(Primitive):
@@ -68,7 +67,7 @@ class PolygonPrimitive(Primitive):
         super().__init__(size=size, **kwargs)
 
     @property
-    def default_params(self) -> Dict[str, ParamDef]:
+    def default_params(self) -> dict[str, ParamDef]:
         """Parameter definitions for this primitive."""
         return dict(
             centroids=ParamDef(True, True, (2,), 0.5),
@@ -96,7 +95,7 @@ class PolygonPrimitive(Primitive):
         return torch.stack([torch.cos(angles), torch.sin(angles)], dim=-1)  # (N, A, 2)
 
     @cached_property
-    def circumradii(self) -> Float[Tensor, "N"]:
+    def circumradii(self) -> Float[Tensor, N]:
         """Circumradius of the ``exp(-0.5)`` weight level set of each polygon.
 
         Returns:
@@ -105,7 +104,7 @@ class PolygonPrimitive(Primitive):
         return self.sigma / math.cos(math.pi / self._n_sides)
 
     @cached_property
-    def scales(self) -> Tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
+    def scales(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:
@@ -116,7 +115,7 @@ class PolygonPrimitive(Primitive):
         return (s, s)
 
     @cached_property
-    def areas(self) -> Float[Tensor, "N"]:
+    def areas(self) -> Float[Tensor, N]:
         """Approximate area of each primitive.
 
         Returns:
@@ -131,9 +130,9 @@ class PolygonPrimitive(Primitive):
     def _raw_patch_mask(
         self,
         centers: Float[Tensor, "P 2"],
-        patch_sizes: Integer[Tensor, "P"],
-        H: Integer[Tensor, "P"],
-        W: Integer[Tensor, "P"],
+        patch_sizes: Integer[Tensor, P],
+        H: Integer[Tensor, P],
+        W: Integer[Tensor, P],
     ) -> Bool[Tensor, "P N"]:
         """Compute mask for valid patches at given centers.
 

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, Literal
+from collections.abc import Callable
+from typing import Literal
 
 from jaxtyping import Float
 from torch import Tensor
 
-from ..base import CriterionProcessor, RefinementRule
 from ....primitives.base import Primitive
+from ..base import CriterionProcessor, RefinementRule
 
-_REDUCTION_FN: Dict[str, Callable] = {
+_REDUCTION_FN: dict[str, Callable] = {
     "max": lambda x, dim: x.flatten(start_dim=1).max(dim=1).values,
     "min": lambda x, dim: x.flatten(start_dim=1).min(dim=1).values,
     "mean": lambda x, dim: x.flatten(start_dim=1).mean(dim=1),
@@ -52,7 +53,7 @@ class CriterionReduction(CriterionProcessor):
         rule: RefinementRule,
         criterion: Float[Tensor, "N ..."],
         **kwargs,
-    ) -> Float[Tensor, "N"]:
+    ) -> Float[Tensor, N]:
         """Reduce all trailing dimensions of the criterion.
 
         Args:

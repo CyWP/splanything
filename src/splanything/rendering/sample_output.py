@@ -1,7 +1,9 @@
 """Container for primitive sampling results passed to rasterizers."""
 
 from __future__ import annotations
+
 from dataclasses import dataclass
+
 import torch
 from jaxtyping import Float
 from torch import Tensor

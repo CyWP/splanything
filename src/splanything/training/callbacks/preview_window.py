@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import ClassVar
 
 import torch
 from PIL import Image
 
 from ...rendering.sampler import Sampler
 from ...utils.img import Splimage
-from ..trainer import Trainer
 from ..stages import EPOCH_END
+from ..trainer import Trainer
 from .base import Callback
 
 _logger = logging.getLogger(__name__)
@@ -27,20 +27,20 @@ class PreviewWindow(Callback):
     Stages: EPOCH_END
     """
 
-    _stages: List[str] = [EPOCH_END]
+    _stages: ClassVar[list[str]] = [EPOCH_END]
 
     def __init__(
         self,
         frequency: int = 1,
         show_target: bool = True,
         window_title: str = "Training Preview",
-        sampler: Optional[Sampler] = None,
-        H: Optional[int] = None,
-        W: Optional[int] = None,
-        max_batch: Optional[int] = None,
-        low_vram: Optional[bool] = None,
-        save_folder: Optional[Path] = None,
-        reference_image: Optional[Splimage] = None,
+        sampler: Sampler | None = None,
+        H: int | None = None,
+        W: int | None = None,
+        max_batch: int | None = None,
+        low_vram: bool | None = None,
+        save_folder: Path | None = None,
+        reference_image: Splimage | None = None,
     ):
         """Initialize preview window callback.
 
@@ -131,8 +131,8 @@ Notes:
 """
 
 
-_WINDOWS: Dict[str, "TkImageWindow"] = {}
-_ROOT: Optional["tk.Tk"] = None
+_WINDOWS: dict[str, TkImageWindow] = {}
+_ROOT: tk.Tk | None = None
 
 
 def _get_root():
@@ -181,7 +181,7 @@ class TkImageWindow:
         self._toplevel = None
         self._canvas = None
         self._photo = None
-        self._img: Optional[Image.Image] = None
+        self._img: Image.Image | None = None
 
     def _canvas_size(self) -> tuple[int, int]:
         """Return the current canvas (visible) size in pixels.
@@ -267,7 +267,7 @@ class TkImageWindow:
 
 def get_window(
     title: str = "Image", width: int = 640, height: int = 480
-) -> "TkImageWindow":
+) -> TkImageWindow:
     """Factory function to get or create a window by title.
 
     Windows are cached by title - calling this function with the same

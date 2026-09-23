@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import logging
-from typing import Dict, List, Tuple, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
 from ..rendering.sample_output import SampleOutput
-from .base import Primitive, cached_property, nomask, ParamDef, SampleProcessor
+from .base import ParamDef, Primitive, SampleProcessor, cached_property, nomask
 from .splitters.base import Splitter
 
 if TYPE_CHECKING:
+    from ..training.refinement.base import FilterRule, SplitRule
     from ..training.regularizers.base import Regularizer
-    from ..training.refinement.base import SplitRule, FilterRule
     from .initializers.base import Initializer
     from .splitters.base import Splitter
 
@@ -32,7 +32,7 @@ class MetaSplitter(Splitter):
 
     def split_vals(
         self, name: str, primitive: Primitive, split_param: Float[Tensor, "N_split ..."]
-    ) -> Tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
+    ) -> tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
         """Split values for a parameter, axis-aware for meta parameters.
 
         Args:
@@ -106,13 +106,13 @@ class MetaPrimitive(Primitive):
         self,
         primitive: Primitive,
         size: int = 1,
-        initializers: Optional[Dict[str, Initializer] | Initializer] = None,
-        splitters: Optional[Dict[str, Splitter] | Splitter] = None,
-        param_defs: Optional[Dict[str, ParamDef]] = None,
-        filter_rules: Optional[List[FilterRule]] = None,
-        split_rules: Optional[List[SplitRule]] = None,
-        sample_processors: Optional[List[SampleProcessor]] = None,
-        regularizers: Optional[Dict[str, Tuple[Regularizer, float]]] = None,
+        initializers: dict[str, Initializer] | Initializer | None = None,
+        splitters: dict[str, Splitter] | Splitter | None = None,
+        param_defs: dict[str, ParamDef] | None = None,
+        filter_rules: list[FilterRule] | None = None,
+        split_rules: list[SplitRule] | None = None,
+        sample_processors: list[SampleProcessor] | None = None,
+        regularizers: dict[str, tuple[Regularizer, float]] | None = None,
         primitive_trainable: bool = False,
         modify_scale: bool = True,
         modify_rotation: bool = True,
@@ -161,7 +161,7 @@ class MetaPrimitive(Primitive):
         )
 
     @property
-    def default_params(self) -> Dict[str, ParamDef]:
+    def default_params(self) -> dict[str, ParamDef]:
         """Meta parameter declarations; scale/color/alpha trainability follows the ``modify_*`` flags."""
         ms = self._modify_scale
         mc = self._modify_color
@@ -176,7 +176,7 @@ class MetaPrimitive(Primitive):
         )
 
     @property
-    def default_splitters(self) -> Dict[str, Splitter]:
+    def default_splitters(self) -> dict[str, Splitter]:
         """Meta splitter applied to every parameter."""
         return MetaSplitter()
 
@@ -199,19 +199,19 @@ class MetaPrimitive(Primitive):
         )
 
     @cached_property
-    def transforms_components(self) -> Tuple[Float[Tensor, "N"]]:
+    def transforms_components(self) -> tuple[Float[Tensor, N]]:
         """The four transform matrix entries per splat as separate (N,) tensors."""
         t = self.transforms
         return (t[:, 0, 0], t[:, 0, 1], t[:, 1, 0], t[:, 1, 1])
 
     @cached_property
-    def transforms_determinants(self) -> Float[Tensor, "N"]:
+    def transforms_determinants(self) -> Float[Tensor, N]:
         """Determinant of each transform matrix (N,)."""
         a, b, c, d = self.transforms_components
         return a * d - b * c
 
     @cached_property
-    def transforms_determinants_inverse(self) -> Float[Tensor, "N"]:
+    def transforms_determinants_inverse(self) -> Float[Tensor, N]:
         """Reciprocal of each transform determinant (N,)."""
         return 1 / self.transforms_determinants
 
@@ -226,12 +226,12 @@ class MetaPrimitive(Primitive):
         )
 
     @cached_property
-    def areas(self) -> Float[Tensor, "N"]:
+    def areas(self) -> Float[Tensor, N]:
         """Approximate splat areas (N,): ``scales_1 * scales_2``."""
         return self.scales_1 * self.scales_2
 
     @cached_property
-    def scales(self) -> Tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
+    def scales(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
         """Pair ``(scales_1, scales_2)`` of per-splat scales."""
         return (self.scales_1, self.scales_2)
 
@@ -239,9 +239,9 @@ class MetaPrimitive(Primitive):
     def _raw_patch_mask(
         self,
         centers: Float[Tensor, "P 2"],
-        patch_sizes: Integer[Tensor, "P"],
-        H: Integer[Tensor, "P"],
-        W: Integer[Tensor, "P"],
+        patch_sizes: Integer[Tensor, P],
+        H: Integer[Tensor, P],
+        W: Integer[Tensor, P],
     ) -> Bool[Tensor, "P N"]:
         """Compute mask for valid patches at given centers.
 
@@ -314,7 +314,7 @@ class MetaPrimitive(Primitive):
     def sample_rgb(
         self,
         co: Float[Tensor, "Nc 2"],
-        meta_idx: Optional[Integer[Tensor, "Nc"]] = None,
+        meta_idx: Integer[Tensor, Nc] | None = None,
         **kwargs,
     ) -> Float[Tensor, "Nc Np 3"]:
         """Sample child RGB in local frames, with color rotation/scale applied.
@@ -355,7 +355,7 @@ class MetaPrimitive(Primitive):
     def sample_weights(
         self,
         co: Float[Tensor, "Nc 2"],
-        meta_idx: Optional[Integer[Tensor, "Nc"]] = None,
+        meta_idx: Integer[Tensor, Nc] | None = None,
         **kwargs,
     ) -> Float[Tensor, "Nc Np"]:
         """Sample child weights in local frames, modulated by ``alphas``.
@@ -431,7 +431,7 @@ class MetaPrimitive(Primitive):
                 sample = proc(sample, self)
             return sample
 
-    def compute_regularization(self) -> Dict[str, Float[Tensor, ""]]:
+    def compute_regularization(self) -> dict[str, Float[Tensor, ""]]:
         """Evaluate regularizers on self and (if trainable) the child.
 
         Returns:
@@ -462,7 +462,7 @@ class MetaPrimitive(Primitive):
         return self
 
     @nomask
-    def param_groups(self) -> List[Dict[str, nn.Parameter]]:
+    def param_groups(self) -> list[dict[str, nn.Parameter]]:
         """Optimizer param groups; child groups (if trainable) get ``^^``-prefixed names.
 
         Returns:

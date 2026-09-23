@@ -1,13 +1,13 @@
 """Live rich-based statistics panel callback."""
 
 import time
-import torch
 from collections import deque
-from typing import List, Dict, Any, Optional
+from typing import Any
 
-from ..trainer import Trainer
+import torch
+
 from ..stages import EPOCH_END, TRAIN_END
-
+from ..trainer import Trainer
 from .base import Callback
 
 
@@ -25,7 +25,7 @@ class StatsPanel(Callback):
     Stages: EPOCH_END, TRAIN_END
     """
 
-    def __init__(self, excl_kw: Optional[List[str]] = None, max_logs: int = 10):
+    def __init__(self, excl_kw: list[str] | None = None, max_logs: int = 10):
         """Start the rich live display.
 
         Args:
@@ -41,7 +41,7 @@ class StatsPanel(Callback):
         self.live = Live(auto_refresh=False)
         self.live.start()
 
-    _stages: List[str] = [EPOCH_END, TRAIN_END]
+    _stages: list[str] = [EPOCH_END, TRAIN_END]
 
     def run(self, trainer: Trainer, stage: str):
         """Refresh the panel on EPOCH_END; stop the display on TRAIN_END.
@@ -55,7 +55,7 @@ class StatsPanel(Callback):
             return
         self.live.update(self.render(trainer.state_dict()), refresh=True)
 
-    def render(self, stats: Dict[str, Any]) -> "Columns":
+    def render(self, stats: dict[str, Any]) -> "Columns":
         """Format trainer stats into a two-panel rich display.
 
         Args:

@@ -1,12 +1,13 @@
 """Image-map-guided parameter initializer."""
 
-import torch
-from torch import Tensor
-from typing import Tuple, Optional, Callable
-from jaxtyping import Float
+from collections.abc import Callable
 
-from .base import Initializer
+import torch
+from jaxtyping import Float
+from torch import Tensor
+
 from ...utils.img import Splimage
+from .base import Initializer
 
 
 class MappedInitializer(Initializer):
@@ -21,13 +22,8 @@ class MappedInitializer(Initializer):
         self,
         map: Splimage,
         coordinate_key: str = "centroids",
-        initializer: Optional[Initializer] = None,
-        apply_func: Optional[
-            Callable[
-                [str, Float[Tensor, "N"], Float[Tensor, "N ..."]],
-                Float[Tensor, "N ..."],
-            ]
-        ] = None,
+        initializer: Initializer | None = None,
+        apply_func: Callable[[str, Float[Tensor, "N"], Float[Tensor, "N ..."]], Float[Tensor, "N ..."]] | None = None,
     ):
         """Initialize the initializer.
 
@@ -49,7 +45,7 @@ class MappedInitializer(Initializer):
         self._feats_cache = {}
 
     def init_param(
-        self, name: str, param_shape: Tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], batched: bool
     ) -> Float[Tensor, "Size ..."]:
         """Initialize a parameter tensor.
 

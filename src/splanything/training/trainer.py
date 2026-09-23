@@ -2,9 +2,10 @@
 
 import json
 import logging
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Sequence, Tuple
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -15,13 +16,13 @@ from ..utils.img import Splimage
 from .losses.base import Loss
 from .optimizer import OptimizerWrapper
 from .stages import (
+    BATCH_END,
+    BATCH_START,
+    EPOCH_END,
+    EPOCH_START,
     PRE_STEP,
     TRAIN_END,
     TRAIN_START,
-    EPOCH_END,
-    EPOCH_START,
-    BATCH_START,
-    BATCH_END,
 )
 
 _logger = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ class TrainerLogFormatter(logging.Formatter):
             injected value (e.g. ``"[%(levelname)s] [epoch %(epoch)s] %(message)s"``).
     """
 
-    def __init__(self, trainer: "Trainer", fmt: Optional[str] = None):
+    def __init__(self, trainer: "Trainer", fmt: str | None = None):
         """Store the trainer reference and initialise the formatter.
 
         Args:
@@ -95,8 +96,8 @@ class TrainerLogHandler(logging.Handler):
         self,
         trainer: "Trainer",
         level: int = logging.INFO,
-        fmt: Optional[str] = None,
-        filter: Optional[logging.Filter] = None,
+        fmt: str | None = None,
+        filter: logging.Filter | None = None,
     ):
         """Configure level, optional formatter, and optional filter."""
         super().__init__(level=level)
@@ -160,10 +161,10 @@ class Trainer:
         primitive: Primitive,
         sampler: Sampler,
         optimizer: OptimizerWrapper,
-        losses: Dict[str, Tuple[Loss, float]],
+        losses: dict[str, tuple[Loss, float]],
         callbacks: Sequence[Callable],
-        base_folder: Optional[Path] = None,
-        scheduler: Optional[torch.optim.lr_scheduler._LRScheduler] = None,
+        base_folder: Path | None = None,
+        scheduler: torch.optim.lr_scheduler._LRScheduler | None = None,
         low_vram: bool = False,
     ):
         """Initialise the trainer and create its run folder.
@@ -197,7 +198,7 @@ class Trainer:
         self.losses = losses
         self.callbacks = callbacks
         self.scheduler = scheduler
-        self.logs: Dict[int, Dict[str, Any]] = dict()
+        self.logs: dict[int, dict[str, Any]] = dict()
         self.epoch: int = 0
         self.low_vram = low_vram
 
@@ -228,7 +229,7 @@ class Trainer:
         """Halt training after current epoch completes."""
         self.should_continue = False
 
-    def save_checkpoint(self, epoch: Optional[int] = None):
+    def save_checkpoint(self, epoch: int | None = None):
         """Save trainer and primitive state.
 
         Args:
@@ -295,7 +296,7 @@ class Trainer:
             _logger.info(f"Training ended: name={self.name}, epochs={self.epoch - 1}")
             self.call_back(TRAIN_END)
 
-    def exec_epoch(self) -> Dict[str, Any]:
+    def exec_epoch(self) -> dict[str, Any]:
         """Execute one training epoch.
 
         Renders the full image once, computes losses, discards their values
@@ -349,9 +350,9 @@ class Trainer:
 
     def last_image(
         self,
-        max_batch: Optional[int] = None,
-        low_vram: Optional[bool] = None,
-        sampler: Optional[Sampler] = None,
+        max_batch: int | None = None,
+        low_vram: bool | None = None,
+        sampler: Sampler | None = None,
         force_grad: bool = False,
     ) -> Splimage:
         """Get the last rendered image, optionally recomputing it.
@@ -425,7 +426,7 @@ class Trainer:
             self.logs[self.epoch]["msg"] = []
         self.logs[self.epoch]["msg"].append(msg)
 
-    def state_dict(self) -> Dict[str, Any]:
+    def state_dict(self) -> dict[str, Any]:
         """Current training state for inspection.
 
         Returns:

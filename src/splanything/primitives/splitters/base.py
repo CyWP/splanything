@@ -1,10 +1,12 @@
 """Splitters defining parameter duplication for primitive splits."""
 
 from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import torch
+from jaxtyping import Bool, Float
 from torch import Tensor
-from jaxtyping import Float, Bool
-from typing import Tuple, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ...primitives.base import Primitive
@@ -21,7 +23,7 @@ class Splitter:
 
     def split_vals(
         self, name: str, primitive: Primitive, split_param: Float[Tensor, "N_split ..."]
-    ) -> Tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
+    ) -> tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
         """Compute child parameter values for instances being split.
 
         Args:
@@ -57,7 +59,7 @@ class Splitter:
         primitive: Primitive,
         name: str,
         param: Float[Tensor, "N ..."],
-        split_mask: Bool[Tensor, "N"],
+        split_mask: Bool[Tensor, N],
     ) -> Float[Tensor, "N+N_split ..."]:
         """Split a parameter tensor, returning the expanded replacement.
 

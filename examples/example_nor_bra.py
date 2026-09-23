@@ -6,52 +6,52 @@ Run with ``-t/--train`` to train and ``-g/--generate`` to re-render.
 """
 
 import argparse
+from pathlib import Path
+
 import torch
-from typing import Tuple
 from jaxtyping import Float
 from torch import Tensor
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
-from pathlib import Path
 
-from splanything.training import Trainer, OptimizerWrapper
 from splanything.primitives import (
     MultiPrimitive,
+    ParamDef,
     RadialFreqPrimitive,
     StarPrimitive,
-    ParamDef,
 )
 from splanything.primitives.initializers import Initializer, MappedInitializer
+from splanything.rendering import SampleOutput, Sampler
+from splanything.rendering.processors import (
+    ColorSkewSampleProcessor,
+    DistanceSampleProcessor,
+    FlexibleSampleProcessor,
+    MultiSampleProcessor,
+    VecSampleProcessor,
+)
+from splanything.rendering.rasterizers import (
+    MultiRasterizer,
+    ProbabilisticRasterizer,
+    WeightedRasterizer,
+)
+from splanything.training import OptimizerWrapper, Trainer
 from splanything.training.callbacks import (
     PreviewWindow,
     StatsPanel,
 )
+from splanything.training.losses import L2Loss
+from splanything.training.refinement.processors import MapCriterionProcessor
 from splanything.training.refinement.rules import (
-    ThresholdFilter,
     GradSplit,
     MapSplit,
     PrimitiveCeiling,
+    ThresholdFilter,
 )
-from splanything.training.losses import L2Loss
 from splanything.training.regularizers import (
     AttributeProximity,
     AttributeRange,
 )
-from splanything.training.refinement.processors import MapCriterionProcessor
 from splanything.utils.img import ImgUtils, Splimage
-from splanything.rendering import Sampler, SampleOutput
-from splanything.rendering.processors import (
-    FlexibleSampleProcessor,
-    DistanceSampleProcessor,
-    MultiSampleProcessor,
-    ColorSkewSampleProcessor,
-    VecSampleProcessor,
-)
-from splanything.rendering.rasterizers import (
-    ProbabilisticRasterizer,
-    WeightedRasterizer,
-    MultiRasterizer,
-)
 
 # Device and output folder: checkpoints, previews and the final render are
 # saved under base_folder / run_name.
@@ -69,7 +69,7 @@ if seed is not None:
 # parameters fall back to the name-based default initializer.
 class ThetaZero(Initializer):
     def init_param(
-        self, name: str, param_shape: Tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], batched: bool
     ) -> Float[Tensor, "N ..."] | Float[Tensor, "..."]:
         if any([c in name for c in ("theta", "angle")]):
             return torch.zeros(param_shape)
@@ -80,7 +80,7 @@ def get_primitive():
     # Two primitive families sharing the flag mask: radial-frequency rays
     # seeded by the blurred mask, stars seeded more diffusely. Thetas are
     # frozen via ParamDef so only the remaining parameters train.
-    msk = Splimage("../assets/bra_nor_offside_masked.png", mask_mode="A", as_mask=True)
+    msk = Splimage("../assets/bra_nor_masked.png", mask_mode="A", as_mask=True)
     radial = RadialFreqPrimitive(
         size=80,
         initializers={
@@ -107,10 +107,12 @@ def train():
     prev_W = 1080
     # Target image and alpha mask (train and render only inside the flag);
     # the blurred mask is reused for rules, sampling and regularizers.
-    tgt = Splimage("../assets/bra_nor_offside.png").to(device)
-    msk = Splimage(
-        "../assets/bra_nor_offside_masked.png", mask_mode="A", as_mask=True
-    ).to(device)
+    tgt = Splimage("../assets/bra_nor.png").to(device).scale(0.5)
+    msk = (
+        Splimage("../assets/bra_nor_masked.png", mask_mode="A", as_mask=True)
+        .to(device)
+        .scale(0.5)
+    )
     msk_blur10 = msk.blur(10)
     # Primitive
     prim = get_primitive()
@@ -233,7 +235,7 @@ def generate():
     prim = prim.to(device)
     prim.adjust_to_canvas(full_H, full_W)
     msk = (
-        Splimage("../assets/bra_nor_offside_masked.png", mask_mode="A", as_mask=True)
+        Splimage("../assets/bra_nor_masked.png", mask_mode="A", as_mask=True)
         .to(device)
         .resize(gen_H, gen_W)
     )

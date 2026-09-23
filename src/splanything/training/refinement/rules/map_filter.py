@@ -45,7 +45,7 @@ class MapFilter(FilterRule):
         self.map = map
         self.coords_attr = coords_attr
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N"]:
+    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
         """Sample the probability map at each primitive's coordinates.
 
         Args:
@@ -57,7 +57,7 @@ class MapFilter(FilterRule):
         sampled = self.map.mask_sample(getattr(primitive, self.coords_attr))
         return sampled[0, :, 0]
 
-    def judge(self, criterion: Float[Tensor, "N"]) -> Bool[Tensor, "N"]:
+    def judge(self, criterion: Float[Tensor, N]) -> Bool[Tensor, N]:
         """Decide which primitives to keep.
 
         Args:

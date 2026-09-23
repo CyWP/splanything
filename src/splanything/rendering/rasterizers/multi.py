@@ -1,12 +1,13 @@
 """Weighted blending of multiple rasterizers."""
 
+
 import torch
-from torch import Tensor
-from typing import List, Tuple
 from jaxtyping import Float
-from .base import Rasterizer
-from ..sample_output import SampleOutput
+from torch import Tensor
+
 from ...utils.img import Splimage
+from ..sample_output import SampleOutput
+from .base import Rasterizer
 
 
 class MultiRasterizer(Rasterizer):
@@ -19,7 +20,7 @@ class MultiRasterizer(Rasterizer):
 
     def __init__(
         self,
-        rasterizers: List[Tuple[Rasterizer, float | Splimage]],
+        rasterizers: list[tuple[Rasterizer, float | Splimage]],
         normalize_weights: bool = False,
     ):
         """Initialize the rasterizer.

@@ -1,13 +1,14 @@
 """Regularizer attracting or pushing attributes near target points."""
 
-from typing import Callable, Dict, Literal, Optional, Union
+from collections.abc import Callable
+from typing import Literal
 
 import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import Splimage
 from ...primitives.base import Primitive
+from ...utils.img import Splimage
 from .base import Regularizer
 
 
@@ -53,12 +54,12 @@ class AttributeAttractor(Regularizer):
         self,
         f: Float[Tensor, "M 2"],
         coord_attr: str = "centroids",
-        attrs: Optional[Dict[str, Union[float, Float[Tensor, "..."]]]] = None,
+        attrs: dict[str, float | Float[Tensor, "..."]] | None = None,
         mode: Literal["ATTRACT", "PUSH", "NEITHER"] = "ATTRACT",
         agg: Literal["MIN", "MIN_K", "MEAN", "MAX", "MAX_K"] = "MIN",
         k: int = 1,
-        force_fn: Optional[Callable[[Float[Tensor, "N"]], Float[Tensor, "N"]]] = None,
-        weight_map: Optional[Splimage] = None,
+        force_fn: Callable[[Float[Tensor, "N"]], Float[Tensor, "N"]] | None = None,
+        weight_map: Splimage | None = None,
     ):
         """Initialize the attractor regularizer.
 
@@ -101,7 +102,7 @@ class AttributeAttractor(Regularizer):
         self.register_buffer("f", f.detach().clone())
 
         if force_fn is not None:
-            self.compute_force = lambda d, _fn=force_fn: _fn(d)  # noqa: E731
+            self.compute_force = lambda d, _fn=force_fn: _fn(d)
 
     def compute_force(
         self,

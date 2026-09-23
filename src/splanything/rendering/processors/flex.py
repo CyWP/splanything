@@ -1,10 +1,12 @@
 """Callable-based sample processor."""
 
 from __future__ import annotations
-from typing import Callable, TYPE_CHECKING
 
-from .base import SampleProcessor
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
 from ..sample_output import SampleOutput
+from .base import SampleProcessor
 
 if TYPE_CHECKING:
     from ...primitives.base import Primitive

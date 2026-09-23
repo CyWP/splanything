@@ -1,10 +1,9 @@
 """Callback base class with training-stage dispatch."""
 
 from abc import ABC, abstractmethod
-from typing import List
 
-from ..trainer import Trainer
 from ..stages import STAGES
+from ..trainer import Trainer
 
 
 class Callback(ABC):
@@ -21,7 +20,7 @@ class Callback(ABC):
         - Subclasses must implement `run(trainer, stage)`.
     """
 
-    _stages: List[str] = []
+    _stages: list[str] = []
 
     def __init__(self):
         """Initialize callback."""

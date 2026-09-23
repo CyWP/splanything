@@ -113,10 +113,9 @@ def test_mask_state_restored_on_exception(multi, device):
     mask = torch.ones(len(multi), dtype=torch.bool, device=device)
     mask[:] = True
     mask[0] = False
-    with pytest.raises(RuntimeError, match="boom"):
-        with multi.masked(mask):
-            assert radial.alphas.shape[0] == 4
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError, match="boom"), multi.masked(mask):
+        assert radial.alphas.shape[0] == 4
+        raise RuntimeError("boom")
     assert radial.alphas.shape[0] == 5
 
 

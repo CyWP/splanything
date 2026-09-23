@@ -1,6 +1,7 @@
 """SSIM loss."""
 
-from typing import Literal, Optional
+from typing import Literal
+
 from jaxtyping import Float
 from torch import Tensor
 
@@ -27,7 +28,7 @@ class SSIMLoss(Loss):
     def __init__(
         self,
         target: Splimage,
-        weight_map: Optional[Splimage] = None,
+        weight_map: Splimage | None = None,
         reduction: Literal["mean", "sum", "none"] = "mean",
         kernel_size: int = 11,
         sigma: float = 1.5,

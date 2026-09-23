@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Union
+from typing import Literal
 
 from jaxtyping import Bool, Float
 from torch import Tensor
@@ -28,7 +28,7 @@ class ThresholdSplit(SplitRule):
     def __init__(
         self,
         attr_name: str,
-        threshold: Union[float, Float[Tensor, "..."]],
+        threshold: float | Float[Tensor, ...],
         comparison: Literal["OVER", "UNDER"] = "OVER",
         method: Literal["ALL", "ANY"] = "ALL",
         interval: int = 10,
@@ -59,7 +59,7 @@ class ThresholdSplit(SplitRule):
         """
         return getattr(primitive, self.attr_name)
 
-    def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, "N"]:
+    def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, N]:
         """Threshold the criterion and reduce trailing dimensions.
 
         Args:

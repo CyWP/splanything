@@ -1,12 +1,11 @@
 """Regularizer matching a primitive attribute to a sampled spatial map."""
 
-from typing import Optional
 
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import Splimage
 from ...primitives.base import Primitive
+from ...utils.img import Splimage
 from .base import Regularizer
 
 
@@ -38,7 +37,7 @@ class AttributeMap(Regularizer):
         map: Splimage,
         attr: str,
         coord_attr: str = "centroids",
-        weight_map: Optional[Splimage] = None,
+        weight_map: Splimage | None = None,
     ):
         """Initialize the regularizer.
 

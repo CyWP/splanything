@@ -6,8 +6,8 @@ from .l2 import L2Loss
 from .ssim import SSIMLoss
 
 __all__ = [
-    "Loss",
     "L1Loss",
     "L2Loss",
+    "Loss",
     "SSIMLoss",
 ]

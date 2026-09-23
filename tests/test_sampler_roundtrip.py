@@ -8,13 +8,13 @@ each epoch via a plain ``Sampler`` built by the ``train_sampler`` factory.
 
 from __future__ import annotations
 
-import torch
 import pytest
+import torch
 
 from splanything.primitives import RadialFreqPrimitive
 from splanything.rendering import Sampler
 from splanything.rendering.rasterizers.weighted import WeightedRasterizer
-from splanything.training import Trainer, OptimizerWrapper
+from splanything.training import OptimizerWrapper, Trainer
 from splanything.training.losses import L1Loss, L2Loss
 from splanything.utils.img import Splimage
 

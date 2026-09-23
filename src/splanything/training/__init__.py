@@ -1,14 +1,14 @@
 """Training loop orchestration."""
 
 from . import callbacks, losses, refinement, stages
-from .trainer import Trainer
 from .optimizer import OptimizerWrapper
+from .trainer import Trainer
 
 __all__ = [
-    "Trainer",
     "OptimizerWrapper",
-    "stages",
+    "Trainer",
     "callbacks",
     "losses",
     "refinement",
+    "stages",
 ]

@@ -1,7 +1,8 @@
 """L1 (absolute error) loss."""
 
+from typing import Literal
+
 import torch
-from typing import Literal, Optional
 from jaxtyping import Float
 from torch import Tensor
 
@@ -20,7 +21,7 @@ class L1Loss(Loss):
     def __init__(
         self,
         target: Splimage,
-        weight_map: Optional[Splimage] = None,
+        weight_map: Splimage | None = None,
         reduction: Literal["mean", "sum", "none"] = "mean",
     ):
         """Initialize the loss.

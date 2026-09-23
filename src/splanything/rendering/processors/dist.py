@@ -1,12 +1,15 @@
 """Centroid-distance-based weight modulation processor."""
 
 from __future__ import annotations
-from torch import Tensor
-from typing import Callable, Optional, TYPE_CHECKING
-from jaxtyping import Float
 
-from .base import SampleProcessor
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+from jaxtyping import Float
+from torch import Tensor
+
 from ..sample_output import SampleOutput
+from .base import SampleProcessor
 
 if TYPE_CHECKING:
     from ...primitives.base import Primitive
@@ -23,10 +26,8 @@ class DistanceSampleProcessor(SampleProcessor):
     def __init__(
         self,
         processor: SampleProcessor,
-        proc_fn: Optional[
-            Callable[[SampleOutput, Primitive, Float[Tensor, "Nc Np"]], SampleOutput]
-        ] = None,
-        ref_coords: Optional[Float[Tensor, "Nc 2"]] = None,
+        proc_fn: Callable[[SampleOutput, Primitive, Float[Tensor, "Nc Np"]], SampleOutput] | None = None,
+        ref_coords: Float[Tensor, "Nc 2"] | None = None,
     ):
         """Initialize the processor.
 

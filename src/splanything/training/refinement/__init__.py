@@ -20,9 +20,9 @@ from .rules.map_split import MapSplit
 
 __all__ = [
     "FilterRule",
-    "SplitRule",
     "MapFilter",
     "MapSplit",
-    "rules",
+    "SplitRule",
     "processors",
+    "rules",
 ]

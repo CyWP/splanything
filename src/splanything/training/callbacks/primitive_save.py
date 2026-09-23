@@ -1,12 +1,11 @@
 """Callback saving the primitive state at end of training."""
 
 import logging
-from typing import List
 
 import torch
 
-from ..trainer import Trainer
 from ..stages import TRAIN_END
+from ..trainer import Trainer
 from .base import Callback
 
 _logger = logging.getLogger(__name__)
@@ -20,7 +19,7 @@ class PrimitiveSave(Callback):
     Stages: TRAIN_END
     """
 
-    _stages: List[str] = [TRAIN_END]
+    _stages: list[str] = [TRAIN_END]
 
     def __init__(self, path: str):
         """Initialize primitive save callback.

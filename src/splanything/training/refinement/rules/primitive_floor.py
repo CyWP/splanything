@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Literal
 
 import torch
 from jaxtyping import Bool, Float
@@ -50,8 +50,8 @@ class PrimitiveFloor(SplitRule):
         self,
         min_length: int,
         strategy: Literal["stochastic", "map", "map_stochastic", "rule"] = "stochastic",
-        map: Optional[Splimage] = None,
-        rule: Optional[FilterRule] = None,
+        map: Splimage | None = None,
+        rule: FilterRule | None = None,
         descending: bool = False,
         coords_attr: str = "adjusted_coords",
         interval: int = 1,
@@ -97,7 +97,7 @@ class PrimitiveFloor(SplitRule):
         """Only fire when the primitive actually falls below the floor."""
         return len(primitive) < self.min_length
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N"]:
+    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
         """Compute per-primitive score used to rank split candidates.
 
         Returns a tensor of length ``N`` with one score per primitive.
@@ -129,7 +129,7 @@ class PrimitiveFloor(SplitRule):
 
         raise RuntimeError(f"Unhandled strategy '{self.strategy}'.")
 
-    def judge(self, criterion: Float[Tensor, "N"]) -> Bool[Tensor, "N"]:
+    def judge(self, criterion: Float[Tensor, N]) -> Bool[Tensor, N]:
         """Split the top (or bottom) ``k = min_length - N`` scores.
 
         Args:

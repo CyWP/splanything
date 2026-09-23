@@ -3,4 +3,4 @@
 from .base import Splitter
 from .flex import FlexibleSplitter
 
-__all__ = ["Splitter", "FlexibleSplitter"]
+__all__ = ["FlexibleSplitter", "Splitter"]
