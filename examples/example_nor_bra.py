@@ -82,7 +82,7 @@ def get_primitive():
     # frozen via ParamDef so only the remaining parameters train.
     msk = Splimage("../assets/bra_nor_masked.png", mask_mode="A", as_mask=True)
     radial = RadialFreqPrimitive(
-        size=80,
+        size=50,
         initializers={
             "thetas": ThetaZero(),
             "centroids": MappedInitializer(msk.blur(10)),
@@ -111,7 +111,7 @@ def train():
     msk = (
         Splimage("../assets/bra_nor_masked.png", mask_mode="A", as_mask=True)
         .to(device)
-        .scale(0.5)
+        .resize(tgt.H, tgt.W)
     )
     msk_blur10 = msk.blur(10)
     # Primitive
@@ -167,10 +167,10 @@ def train():
     )
     train_callbacks = [
         PreviewWindow(
-            frequency=3,
+            frequency=10,
             show_target=False,
             sampler=vis_sampler,
-            save_folder=run_folder / "train_preview",
+            # save_folder=run_folder / "train_preview",
         ),
         StatsPanel(),
     ]
@@ -184,7 +184,7 @@ def train():
     # Loss owns its target image; the blurred mask weights pixels inside
     # the flag
     losses = {
-        "L2": (L2Loss(tgt, weight_map=msk_blur10), 1.0),
+        "L2": (L2Loss(tgt, weight_map=msk), 2.0),
     }
     # Regularizers: push the radial colors apart, keep splat areas and
     # alphas high, and keep the star axes near a fixed ratio.
@@ -223,21 +223,19 @@ def train():
 def generate():
     """Re-render the trained primitive at high resolution with decorative
     sample processors and a blended rasterizer."""
-    gen_H = 3072
-    gen_W = 1024
-    gen_padding = (1536, 1024, 1024, 1024)
-    full_H = gen_H + gen_padding[0] + gen_padding[1]
-    full_W = gen_W + gen_padding[2] + gen_padding[3]
+    gen_H = 6900
+    gen_W = 2400
+    gen_padding = (900, 2000, 400, 500)
+    gen_H = gen_H - gen_padding[0] - gen_padding[1]
+    gen_W = gen_W - gen_padding[2] - gen_padding[3]
     # Load the trained checkpoint; adapt splat size to the larger canvas.
     prim = get_primitive()
     prim.load(run_folder / "primitive.pt")
     prim.requires_grad_(False)
     prim = prim.to(device)
-    prim.adjust_to_canvas(full_H, full_W)
-    msk = (
-        Splimage("../assets/bra_nor_masked.png", mask_mode="A", as_mask=True)
-        .to(device)
-        .resize(gen_H, gen_W)
+    # prim.adjust_to_canvas(gen_H, gen_W)
+    msk = Splimage("../assets/bra_nor_masked.png", mask_mode="A", as_mask=True).to(
+        device
     )
 
     # Sample processors for the final look: a base weight sharpening, then
@@ -249,14 +247,14 @@ def generate():
     dist_proc = DistanceSampleProcessor(
         sample_proc,
         proc_fn=lambda s, p, d: SampleOutput(
-            s.rgb, s.weights * (torch.sin(d * 10000) * 0.2 + 0.8), s.co
+            s.rgb, s.weights * (torch.sin(d * 5000) * 0.2 + 0.8), s.co
         ),
     )
     diag_proc = VecSampleProcessor(
         sample_proc,
         lambda s, p, x, y: SampleOutput(
             s.rgb,
-            s.weights * (torch.cos(x * 1000) * torch.sin(y * 7000) * 0.5 + 0.5) ** 2,
+            s.weights * (torch.cos(x * 1000) * torch.sin(y * 3500) * 0.5 + 0.5) ** 2,
             s.co,
         ),
     )
@@ -264,7 +262,7 @@ def generate():
         sample_proc,
         lambda s, p, x, y: SampleOutput(
             s.rgb,
-            s.weights * (torch.sin(y * 7000) * 0.5 + 0.5) ** 2,
+            s.weights * (torch.sin(y * 3500) * 0.5 + 0.5) ** 2,
             s.co,
         ),
     )
@@ -284,14 +282,14 @@ def generate():
         reduction="MIN",
         rescale=True,
     )
-    prim.add_sample_processor(color_proc)
+    # prim.add_sample_processor(color_proc)
 
     # Rasterizer blend: weighted aggregation inside the flag, Monte Carlo
     # sampling outside.
     rast = MultiRasterizer(
         [
-            (WeightedRasterizer(), msk.blur(700)),
-            (ProbabilisticRasterizer(top_k=5), 1 - msk.blur(700)),
+            (WeightedRasterizer(), msk.blur(300)),
+            (ProbabilisticRasterizer(top_k=5), 1 - msk.blur(300)),
         ]
     )
 
@@ -299,7 +297,7 @@ def generate():
     sampler = Sampler(
         gen_H,
         gen_W,
-        patch_size=382,
+        patch_size=256,
         max_batch=10000000,
         rasterizer=rast,
         padding=gen_padding,

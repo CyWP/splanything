@@ -49,9 +49,9 @@ if seed is not None:
 
 
 def get_primitive():
-    msk = Splimage(
-        "../assets/usa_aus_offside_masked.png", mask_mode="A", as_mask=True
-    ).to(device)
+    msk = Splimage("../assets/usa_aus_masked.png", mask_mode="A", as_mask=True).to(
+        device
+    )
     cubic = PolygonPrimitive(
         size=50,
         n_sides=3,
@@ -67,13 +67,17 @@ def train():
     prev_W = 1080
     # Target image, alpha mask (train and render only inside the flag), and
     # a map of target fan angles used by the theta regularizer and nudge.
-    tgt = Splimage("../assets/usa_aus_offside.png").to(device)
-    msk = Splimage(
-        "../assets/usa_aus_offside_masked.png", mask_mode="A", as_mask=True
-    ).to(device)
-    trap_msk = Splimage(
-        "../assets/usa_aus_offside_trapeze.png", mask_mode="A", as_mask=True
-    ).to(device)
+    tgt = Splimage("../assets/usa_aus.png").to(device).scale(0.5)
+    msk = (
+        Splimage("../assets/usa_aus_masked.png", mask_mode="A", as_mask=True)
+        .to(device)
+        .scale(0.5)
+    )
+    trap_msk = (
+        Splimage("../assets/usa_aus_trap.png", mask_mode="A", as_mask=True)
+        .to(device)
+        .scale(0.5)
+    )
     trap_msk_smoothed = trap_msk.expand(-150).blur(100)
     grad_x, grad_y = trap_msk_smoothed.grad()
     theta_tgt = Splimage(torch.atan2(grad_y, grad_x))
@@ -102,7 +106,7 @@ def train():
 
     # Training sampler: renders the full image each epoch; max_batch
     # bounds the per-step compute budget.
-    train_H, train_W = 407, 720
+    train_H, train_W = tgt.H, tgt.W
     sampler = Sampler.train_sampler(
         train_H,
         train_W,
@@ -125,10 +129,10 @@ def train():
     )
     train_callbacks = [
         PreviewWindow(
-            frequency=1,
+            frequency=10,
             show_target=False,
             sampler=vis_sampler,
-            save_folder=run_folder / "train_preview",
+            # save_folder=run_folder / "train_preview",
         ),
         StatsPanel(),
     ]
@@ -185,9 +189,12 @@ def train():
 def generate():
     """Re-render the trained primitive at high resolution with decorative
     sample processors and a blended rasterizer."""
-    gen_H = 2040
-    gen_W = 3600
-    gen_padding = (1280, 1792, 712, 800)
+    gen_H = 5925
+    gen_W = 8400
+    gen_padding = (1536, 1536, -512, 756)
+    gen_H = gen_H - gen_padding[0] - gen_padding[1]
+    gen_W = gen_W - gen_padding[2] - gen_padding[3]
+
     # Load the trained checkpoint; adapt splat size to the larger canvas.
     prim = get_primitive()
     prim.load(run_folder / "primitive.pt")
@@ -195,15 +202,29 @@ def generate():
     prim = prim.to(device)
     prim.adjust_to_canvas(gen_H, gen_W)
     msk = (
-        Splimage(
-            "../assets/usa_aus_offside_masked.png", mask_mode="A", as_mask=True
-        ).to(device)
+        Splimage("../assets/usa_aus_masked.png", mask_mode="A", as_mask=True).to(device)
         # .resize(gen_H, gen_W)
     )
-    trap_msk = Splimage(
-        "../assets/usa_aus_offside_trapeze.png", mask_mode="A", as_mask=True
-    ).to(device)
-
+    trap_msk = Splimage("../assets/usa_aus_trap.png", mask_mode="A", as_mask=True).to(
+        device
+    )
+    trap_msk = (
+        Splimage("../assets/usa_aus_trap.png", mask_mode="A", as_mask=True)
+        .to(device)
+        .scale(0.5)
+    )
+    trap_msk_smoothed = trap_msk.expand(-150).blur(100)
+    grad_x, grad_y = trap_msk_smoothed.grad()
+    theta_tgt = Splimage(torch.atan2(grad_y, grad_x))
+    prim.thetas[:] = theta_tgt.image_sample(prim.centroids).squeeze(-1)
+    # Modulate on y-axis
+    x = prim.centroids[:, 0]
+    y = prim.centroids[:, 1]
+    cdist = (y - 0.6).abs()
+    # prim.centroids[:, 0] += (
+    #     (cdist.max() - cdist) * torch.randn_like(y).abs() * -(x < 0.5).float() * 3
+    # )
+    prim.centroids[:, 1] += (cdist * torch.randn_like(y)) ** 2 * -(y < 0.6).float() * 5
     exp_proc = FlexibleSampleProcessor(
         lambda s, p: SampleOutput(s.rgb, s.weights**2, s.co)
     )
@@ -237,7 +258,7 @@ def generate():
         [
             (exp_proc, pmsk.blur(40)),
             (reg_proc, 1 - pmsk.blur(40)),
-            (color_mod_proc, (1 - pmsk.blur(60)) * 0.35),
+            (color_mod_proc, (1 - pmsk.blur(60)) * 0.5),
             (color_proc, 2.0),
         ],
         normalize_weights=True,
@@ -261,7 +282,7 @@ def generate():
     # Output
     img = Splimage(sampler.rasterize(prim, verbose=True))
     img.to_pil().save(run_folder / "output.png")
-    img.stochastic_sample(1080, 1080).to_pil().save(run_folder / "output_down.png")
+    # img.stochastic_sample(1080, 1080).to_pil().save(run_folder / "output_down.png")
     print(f"Saved output to {run_folder}.")
 
 
