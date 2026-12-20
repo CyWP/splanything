@@ -229,13 +229,36 @@ class GaussianPrimitive(Primitive):
         rgb = color[:, None, :, :].expand(B, Nc, Np, 3)
         return SampleOutput(rgb=rgb, weights=weights, co=co)
 
+    def fused_grad_hook(
+        self,
+        spec: dict[str, Tensor],
+        grads: dict[str, Tensor],
+        flat: Tensor,
+    ) -> dict[str, Tensor]:
+        """Convert axis gradients to this primitive's rotation parameter."""
+        ax1, ax2 = spec["ax1"], spec["ax2"]
+        gax1, gax2 = grads["ax1"], grads["ax2"]
+        dtheta = 2 * torch.pi * (
+            -ax1[..., 1] * gax1[..., 0]
+            + ax1[..., 0] * gax1[..., 1]
+            + ax1[..., 0] * gax2[..., 0]
+            + ax1[..., 1] * gax2[..., 1]
+        )
+        thetas = self.thetas
+        return {
+            "thetas": torch.zeros_like(thetas).index_add_(0, flat, dtheta.reshape(-1))
+        }
+
     def fused_pairwise_params(
         self,
         indices: Integer[Tensor, "B Np"],
         valid: Bool[Tensor, "B Np"],
     ) -> dict[str, Tensor] | None:
         """Parameter descriptor for the generic fused pairwise kernel."""
-        if self._sample_processors:
+        required = ("thetas", "centroids", "sigma_1", "sigma_2", "color", "alphas")
+        if self._sample_processors or any(
+            name not in self._batched_params for name in required
+        ):
             return None
         params = self.gather_params(indices, valid)
         thetas = params["thetas"]

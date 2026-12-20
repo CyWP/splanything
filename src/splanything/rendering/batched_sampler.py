@@ -12,7 +12,7 @@ from torch import Tensor
 if TYPE_CHECKING:
     from ..primitives.base import Primitive
 from ..utils.img import ImgUtils
-from .fused import fused_pairwise_to_patches, fused_reduce_to_patches
+from .fused import fused_reduce_to_patches
 from .rasterizers.weighted import WeightedRasterizer
 from .sample_output import SampleOutput
 from .sampler import Sampler
@@ -103,15 +103,20 @@ class BatchedSampler(Sampler):
             P, S, _ = self.co_patches.shape
             device = self.co_patches.device
             rows = self._plan(p)
+            can_fuse = not torch.is_grad_enabled() or (
+                hasattr(p, "fused_pairwise_params")
+                and not getattr(p, "_sample_processors", [])
+            )
             use_fused = (
                 self.fused
+                and can_fuse
+                and self.co_patches.device.type == "cuda"
                 and not lv
-                and not torch.is_grad_enabled()
                 and isinstance(self.rasterizer, WeightedRasterizer)
                 and self.rasterizer.top_k is None
             )
             out_flat = (
-                torch.empty((P * S, 4), device=device, dtype=self.co_patches.dtype)
+                torch.zeros((P * S, 4), device=device, dtype=self.co_patches.dtype)
                 if use_fused
                 else None
             )
@@ -147,12 +152,13 @@ class BatchedSampler(Sampler):
                     idx_pad[b, :k] = torch.from_numpy(idx_np).to(device)
                     valid[b, :k] = True
 
-                spec = None
-                if use_fused and hasattr(p, "fused_pairwise_params"):
-                    spec = p.fused_pairwise_params(idx_pad, valid)
-                if spec is not None:
-                    fused_pairwise_to_patches(spec, co_pad, ids_pad, out_flat)
-                    continue
+                if use_fused:
+                    fused_out = p.fused_forward(
+                        co_pad, ids_pad, idx_pad, valid, P * S
+                    )
+                    if fused_out is not None:
+                        out_flat = out_flat + fused_out
+                        continue
 
                 sample = p.forward_batched(co_pad, idx_pad, valid)
                 sample = SampleOutput(
@@ -160,7 +166,7 @@ class BatchedSampler(Sampler):
                     weights=sample.weights * co_valid[:, :, None],
                     co=sample.co,
                 )
-                if use_fused:
+                if use_fused and not torch.is_grad_enabled():
                     fused_reduce_to_patches(sample.rgb, sample.weights, ids_pad, out_flat)
                     continue
                 rgba = self._rasterize_batch(sample)

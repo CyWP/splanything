@@ -931,9 +931,12 @@ class Primitive(nn.Module):
         """
         B, Nc, _ = co.shape
         rgbs, weights = [], []
+        ratio = 1
         for b in range(B):
             mask = torch.zeros((len(self),), dtype=torch.bool, device=self.device)
-            self._pending_mask_indices = indices[b]
+            # Drop padded slots before masking so they cannot contribute
+            # weights; output columns are padded (with zeros) afterwards.
+            self._pending_mask_indices = indices[b][valid[b]]
             try:
                 with self.masked(mask):
                     sample = self.forward(co[b])
@@ -941,11 +944,41 @@ class Primitive(nn.Module):
                 self._pending_mask_indices = None
             rgbs.append(sample.rgb)
             weights.append(sample.weights)
+        n_col = max(w.shape[1] for w in weights)
+        padded_rgb, padded_w, valid_cols = [], [], []
+        for b, (rgb, w) in enumerate(zip(rgbs, weights)):
+            n = w.shape[1]
+            pad = n_col - n
+            if pad:
+                rgb = torch.cat(
+                    [rgb, rgb.new_zeros((rgb.shape[0], pad, rgb.shape[2]))], dim=1
+                )
+                w = torch.cat([w, w.new_zeros((w.shape[0], pad))], dim=1)
+            padded_rgb.append(rgb)
+            padded_w.append(w)
+            valid_cols.append(
+                torch.cat(
+                    [
+                        torch.ones(n, dtype=torch.bool, device=w.device),
+                        torch.zeros(pad, dtype=torch.bool, device=w.device),
+                    ]
+                )
+            )
         return SampleOutput(
-            rgb=torch.stack(rgbs, dim=0),
-            weights=torch.stack(weights, dim=0) * valid[:, None, :],
+            rgb=torch.stack(padded_rgb, dim=0),
+            weights=torch.stack(padded_w, dim=0)
+            * torch.stack(valid_cols)[:, None, :],
             co=co,
         )
+
+    def raw_batched_parameters(self) -> dict[str, Tensor]:
+        """All batched parameters/buffers keyed by their declared names."""
+        params = object.__getattribute__(self, "_parameters")
+        buffers = object.__getattribute__(self, "_buffers")
+        return {
+            name: params[name] if name in params else buffers[name]
+            for name in self._batched_params
+        }
 
     def gather_params(
         self,
@@ -988,6 +1021,7 @@ class Primitive(nn.Module):
                 ],
                 dim=-1,
             )
+            packed = packed * valid[..., None]
 
         out, offset = {}, 0
         for name, raw in zip(names, raws):
@@ -1001,6 +1035,31 @@ class Primitive(nn.Module):
             )
             offset += width
         return out
+
+    def fused_param_map(self) -> dict[str, str]:
+        """Map kernel role names to this primitive's declared parameter names."""
+        return {}
+
+    def fused_forward(
+        self,
+        co: Float[Tensor, "B Nc 2"],
+        ids: Integer[Tensor, "B Nc"],
+        indices: Integer[Tensor, "B Np"],
+        valid: Bool[Tensor, "B Np"],
+        size: int,
+    ) -> Tensor | None:
+        """Fused sampling with autograd support, if this primitive provides a spec."""
+        if not hasattr(self, "fused_pairwise_params"):
+            return None
+        spec = self.fused_pairwise_params(indices, valid)
+        if spec is None:
+            return None
+        from ..rendering.fused import FusedPairwiseFn
+
+        roles = ("centroids", "ax1", "ax2", "sigma_1", "sigma_2", "alphas", "color")
+        return FusedPairwiseFn.apply(
+            co, ids, *[spec[name] for name in roles], indices, valid, size, self
+        )
 
     @nomask
     @torch.no_grad()

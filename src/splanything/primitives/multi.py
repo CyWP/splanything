@@ -113,8 +113,11 @@ class MultiPrimitive(Primitive):
             for prim in self.primitives.values():
                 ei = si + len(prim)
                 if provided is not None:
-                    # Indices span all children; convert to child-local rows.
-                    prim._pending_mask_indices = (provided[si:ei] - si).clamp(min=0)
+                    # Indices are global rows in the concatenated child
+                    # space; partition by value range, not list position.
+                    prim._pending_mask_indices = provided[
+                        (provided >= si) & (provided < ei)
+                    ] - si
                 tmp.append(stack.enter_context(prim.masked(mask[si:ei])))
                 prim._pending_mask_indices = None
                 si = ei
