@@ -106,6 +106,14 @@ class Sampler:
             if self.hilbert
             else None
         )
+        P, S, _ = self.co_patches.shape
+        self._flat_patches = self.co_patches.reshape(P * S, 2).contiguous()
+        self._local_idx = torch.arange(S, device=self.co_patches.device)
+        self._flat_patch_ids = torch.arange(P, device=self.co_patches.device).repeat_interleave(S)
+        side = S if P == 1 else int(S**0.5)
+        self._patch_sides = torch.full((P,), side, dtype=torch.long, device=self.co_patches.device)
+        self._patch_hs = torch.full((P,), self.H, dtype=torch.long, device=self.co_patches.device)
+        self._patch_ws = torch.full((P,), self.W, dtype=torch.long, device=self.co_patches.device)
 
     def set_padding(self, padding: tuple[int, int, int, int]):
         """Change the padding and rebuild the patch coordinate grids.
@@ -127,6 +135,12 @@ class Sampler:
         """
         self.co_patches = self.co_patches.to(device)
         self.co_centers = self.co_centers.to(device)
+        self._flat_patches = self._flat_patches.to(device)
+        self._local_idx = self._local_idx.to(device)
+        self._flat_patch_ids = self._flat_patch_ids.to(device)
+        self._patch_sides = self._patch_sides.to(device)
+        self._patch_hs = self._patch_hs.to(device)
+        self._patch_ws = self._patch_ws.to(device)
         if self._order is not None:
             self._order = self._order.to(device)
         return self
@@ -174,15 +188,19 @@ class Sampler:
         patches = self.co_patches
         P, S, C = patches.shape
         device = patches.device
-        patch_sizes = torch.full(
-            (P,), S if P == 1 else int(S**0.5), dtype=torch.long, device=device
-        )
-        hs = torch.full((P,), self.H, dtype=torch.long, device=device)
-        ws = torch.full((P,), self.W, dtype=torch.long, device=device)
         # Masks are computed in native grid order so groups can use native
         # patch ids throughout; ``order`` only decides traversal.
-        patch_masks = p.patch_mask(self.co_centers, patch_sizes, hs, ws)  # [P, N]
-        sums = patch_masks.sum(dim=1)  # [P,]
+        patch_masks = p.patch_mask(
+            self.co_centers, self._patch_sides, self._patch_hs, self._patch_ws
+        )  # [P, N]
+        if max_batch is None:
+            sums = []
+            masks_cpu = None
+        else:
+            # One host transfer for all mask counts; the planner below uses
+            # Python ints instead of a device sync per candidate patch.
+            masks_cpu = patch_masks.cpu()
+            sums = masks_cpu.sum(dim=1).tolist()
         traversal = range(P) if order is None else order.tolist()
 
         def _compute_patch(batch: Float[Tensor, "S 2"], mask: Bool[Tensor, N]):
@@ -207,30 +225,36 @@ class Sampler:
             # so it must never be mutated in place across yields.
             mask = patch_masks[pid].clone()
             co_size = S
-            oversized = max_batch is not None and sums[pid].item() * S >= max_batch
+            oversized = False
+            if max_batch is not None:
+                union_cpu = masks_cpu[pid].clone()
+                union_count = sums[pid]
+                oversized = sums[pid] * S >= max_batch
             if max_batch is not None and not oversized:
                 while i < len(traversal):
                     cand = int(traversal[i])
-                    if (mask.sum() + sums[cand]).item() * (co_size + S) >= max_batch:
+                    if (union_count + sums[cand]) * (co_size + S) >= max_batch:
                         break
                     mask = mask | patch_masks[cand]
+                    union_cpu |= masks_cpu[cand]
+                    union_count = int(union_cpu.sum())
                     co_size += S
                     group.append(cand)
                     i += 1
             if verbose:
                 progress.update(task, completed=i)
             if len(group) == 1:
-                co = patches[pid]
-                ids = torch.full((S,), pid, dtype=torch.long, device=device)
+                flat_idx = self._local_idx + pid * S
             else:
-                co = torch.cat([patches[g] for g in group], dim=0)
-                ids = torch.cat(
-                    [torch.full((S,), g, dtype=torch.long, device=device) for g in group],
-                    dim=0,
+                group_t = torch.tensor(group, dtype=torch.long, device=device)
+                flat_idx = torch.repeat_interleave(group_t * S, S) + self._local_idx.repeat(
+                    len(group)
                 )
+            co = self._flat_patches[flat_idx]
+            ids = self._flat_patch_ids[flat_idx]
             if oversized:
                 # Single patch too large: chunk its pixels.
-                chunk = max(1, max_batch // max(sums[pid].item(), 1))
+                chunk = max(1, max_batch // max(sums[pid], 1))
                 s = 0
                 while s < co.shape[0]:
                     e = min(s + chunk, co.shape[0])
