@@ -60,6 +60,7 @@ class MultiPrimitive(Primitive):
         """
         nn.Module.__init__(self)
         self._context_masks: list[Bool[Tensor, N]] = []
+        self._pending_mask_indices: Tensor | None = None
         self._context_indices: list[Tensor] = []
         self._context_sizes: list[int] = []
         self._gather_cache: list[dict[str, Tensor]] = []
@@ -104,12 +105,17 @@ class MultiPrimitive(Primitive):
         Yields:
             None.
         """
+        provided = self._pending_mask_indices
+        self._pending_mask_indices = None
         with ExitStack() as stack:
             tmp = []
             si = 0
             for prim in self.primitives.values():
                 ei = si + len(prim)
+                if provided is not None:
+                    prim._pending_mask_indices = provided[si:ei]
                 tmp.append(stack.enter_context(prim.masked(mask[si:ei])))
+                prim._pending_mask_indices = None
                 si = ei
             yield
 

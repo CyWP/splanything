@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
+import numpy as np
 import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
@@ -109,7 +110,6 @@ class Sampler:
         P, S, _ = self.co_patches.shape
         self._flat_patches = self.co_patches.reshape(P * S, 2).contiguous()
         self._local_idx = torch.arange(S, device=self.co_patches.device)
-        self._flat_patch_ids = torch.arange(P, device=self.co_patches.device).repeat_interleave(S)
         side = S if P == 1 else int(S**0.5)
         self._patch_sides = torch.full((P,), side, dtype=torch.long, device=self.co_patches.device)
         self._patch_hs = torch.full((P,), self.H, dtype=torch.long, device=self.co_patches.device)
@@ -137,7 +137,6 @@ class Sampler:
         self.co_centers = self.co_centers.to(device)
         self._flat_patches = self._flat_patches.to(device)
         self._local_idx = self._local_idx.to(device)
-        self._flat_patch_ids = self._flat_patch_ids.to(device)
         self._patch_sides = self._patch_sides.to(device)
         self._patch_hs = self._patch_hs.to(device)
         self._patch_ws = self._patch_ws.to(device)
@@ -174,9 +173,9 @@ class Sampler:
         """Yield sample batches, coordinates, and native patch IDs.
 
         Unlike the public :meth:`samples`, batches follow Hilbert order
-        when enabled; the third yield element records the native patch ID
-        of every coordinate row so :meth:`rasterize` can undo the
-        traversal, including when a patch was split into chunks.
+        when enabled; the third yield element records each row's native
+        flat coordinate index so :meth:`rasterize` can undo the traversal,
+        including when a patch was split into chunks.
         """
         if p.device != self.device:
             raise ValueError(
@@ -197,17 +196,29 @@ class Sampler:
             sums = []
             masks_cpu = None
         else:
-            # One host transfer for all mask counts; the planner below uses
-            # Python ints instead of a device sync per candidate patch.
-            masks_cpu = patch_masks.cpu()
-            sums = masks_cpu.sum(dim=1).tolist()
+            # One host transfer for all masks, packed into Python integer
+            # bitsets so the planner can use bit_count() instead of a
+            # tensor op (or device sync) per candidate patch.
+            masks_cpu = patch_masks.cpu().numpy()
+            packed = np.packbits(masks_cpu, axis=1)
+            bits = [int.from_bytes(row.tobytes(), "little") for row in packed]
+            sums = [b.bit_count() for b in bits]
         traversal = range(P) if order is None else order.tolist()
 
-        def _compute_patch(batch: Float[Tensor, "S 2"], mask: Bool[Tensor, N]):
+        def _compute_patch(
+            batch: Float[Tensor, "S 2"],
+            mask: Bool[Tensor, N],
+            idx: Integer[Tensor, "Nidx"] | None = None,
+        ):
             nonlocal p
             nonlocal rasterizer
-            with p.masked(mask):
-                return rasterizer(p(batch))
+            if idx is not None:
+                p._pending_mask_indices = idx
+            try:
+                with p.masked(mask):
+                    return rasterizer(p(batch))
+            finally:
+                p._pending_mask_indices = None
 
         if verbose:
             from rich.progress import Progress
@@ -227,8 +238,9 @@ class Sampler:
             co_size = S
             oversized = False
             if max_batch is not None:
-                union_cpu = masks_cpu[pid].clone()
+                union_bits = bits[pid]
                 union_count = sums[pid]
+                union_np = masks_cpu[pid].copy()
                 oversized = sums[pid] * S >= max_batch
             if max_batch is not None and not oversized:
                 while i < len(traversal):
@@ -236,8 +248,9 @@ class Sampler:
                     if (union_count + sums[cand]) * (co_size + S) >= max_batch:
                         break
                     mask = mask | patch_masks[cand]
-                    union_cpu |= masks_cpu[cand]
-                    union_count = int(union_cpu.sum())
+                    union_bits |= bits[cand]
+                    union_np |= masks_cpu[cand]
+                    union_count = union_bits.bit_count()
                     co_size += S
                     group.append(cand)
                     i += 1
@@ -246,22 +259,30 @@ class Sampler:
             if len(group) == 1:
                 flat_idx = self._local_idx + pid * S
             else:
-                group_t = torch.tensor(group, dtype=torch.long, device=device)
-                flat_idx = torch.repeat_interleave(group_t * S, S) + self._local_idx.repeat(
-                    len(group)
+                group_np = np.asarray(group, dtype=np.int64)
+                flat_idx_np = np.repeat(group_np * S, S) + np.tile(
+                    np.arange(S, dtype=np.int64), len(group)
                 )
+                flat_idx = torch.from_numpy(flat_idx_np).to(device)
             co = self._flat_patches[flat_idx]
-            ids = self._flat_patch_ids[flat_idx]
+            ids = flat_idx
+            # The host already has the union mask, so hand its indices to
+            # masked() instead of recomputing them on the device.
+            idx = (
+                None
+                if max_batch is None
+                else torch.from_numpy(np.flatnonzero(union_np).astype(np.int64)).to(device)
+            )
             if oversized:
                 # Single patch too large: chunk its pixels.
                 chunk = max(1, max_batch // max(sums[pid], 1))
                 s = 0
                 while s < co.shape[0]:
                     e = min(s + chunk, co.shape[0])
-                    yield _compute_patch(co[s:e], mask), co[s:e], ids[s:e]
+                    yield _compute_patch(co[s:e], mask, idx), co[s:e], ids[s:e]
                     s = e
             else:
-                yield _compute_patch(co, mask), co, ids
+                yield _compute_patch(co, mask, idx), co, ids
         if verbose:
             progress.stop()
 
@@ -327,12 +348,14 @@ class Sampler:
             gen, ids = [], []
             for sample, _, patch_ids in self._groups(p, verbose=verbose):
                 gen.append(sample.cpu() if lv else sample)
-                ids.append(patch_ids.cpu())
-            # Restore native row-major patch order before assembly; stable
-            # sorting also preserves pixel order within chunked patches.
+                ids.append(patch_ids.cpu() if lv else patch_ids)
+            # Restore native row-major patch order. ids is a permutation of
+            # range(P*S), so scatter the inverse instead of sorting it.
             rows = torch.cat(gen, dim=0)
-            order = torch.argsort(torch.cat(ids, dim=0), stable=True)
-            patch_gen = rows[order].reshape(P, S, 4)
+            all_ids = torch.cat(ids, dim=0)
+            inverse = torch.empty_like(all_ids)
+            inverse[all_ids] = torch.arange(all_ids.numel(), device=all_ids.device)
+            patch_gen = rows[inverse].reshape(P, S, 4)
             H, W = self.padded_dims
             return ImgUtils.assemble_patches(patch_gen, H, W)
         finally:

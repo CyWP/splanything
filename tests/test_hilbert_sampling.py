@@ -75,7 +75,7 @@ def test_groups_cover_every_patch_and_are_compact():
     def groups(s):
         out = []
         for _, _, ids in s._groups(p):
-            g = sorted(set(ids.tolist()))
+            g = sorted(set((ids // S).tolist()))
             if not out or out[-1] != g:
                 out.append(g)
         return out
