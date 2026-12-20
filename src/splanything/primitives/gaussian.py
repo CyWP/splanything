@@ -5,6 +5,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
+from ..rendering.sample_output import SampleOutput
 from .base import ParamDef, Primitive, cached_property
 from .splitters.base import Splitter
 
@@ -187,3 +188,44 @@ class GaussianPrimitive(Primitive):
             * alpha[None, :]
         )
         return weights
+
+    def forward_batched(
+        self,
+        co: Float[Tensor, "B Nc 2"],
+        indices: Integer[Tensor, "B Np_max"],
+        valid: Bool[Tensor, "B Np_max"],
+    ) -> SampleOutput:
+        """Vectorised batched sampling for anisotropic Gaussians."""
+        if self._sample_processors:
+            return super().forward_batched(co, indices, valid)
+
+        B, Nc, _ = co.shape
+        Np = indices.shape[1]
+        params = object.__getattribute__(self, "_parameters")
+        flat = indices.reshape(-1)
+        thetas = params["thetas"].index_select(0, flat).view(B, Np)
+        centroids = params["centroids"].index_select(0, flat).view(B, Np, 2)
+        sigma_1 = params["sigma_1"].index_select(0, flat).view(B, Np)
+        sigma_2 = params["sigma_2"].index_select(0, flat).view(B, Np)
+        color = params["color"].index_select(0, flat).view(B, Np, 3)
+        alpha = params["alphas"].index_select(0, flat).view(B, Np)
+
+        angle = (2 * torch.pi * thetas).unsqueeze(-1)
+        cos, sin = torch.cos(angle), torch.sin(angle)
+        R = torch.stack([cos, -sin, sin, cos], dim=-1).view(B, Np, 2, 2)
+        ref_axis = object.__getattribute__(self, "_buffers")["ref_axis"]
+        ax_1 = R @ ref_axis
+        ax_2 = torch.stack([ax_1[..., 1], -ax_1[..., 0]], dim=-1)
+
+        co_t = self._co_transform(co)
+        deltas = co_t[:, :, None, :] - centroids[:, None, :, :]
+        dot1 = (deltas * ax_1[:, None, :, :]).sum(dim=-1).abs()
+        dot2 = (deltas * ax_2[:, None, :, :]).sum(dim=-1).abs()
+        weights = (
+            torch.exp(-(dot1**2) / (2 * sigma_1[:, None, :] ** 2 + 1e-8))
+            * torch.exp(-(dot2**2) / (2 * sigma_2[:, None, :] ** 2 + 1e-8))
+            * alpha[:, None, :]
+        )
+        weights = weights * valid[:, None, :]
+        rgb = color[:, None, :, :].expand(B, Nc, Np, 3)
+        return SampleOutput(rgb=rgb, weights=weights, co=co)

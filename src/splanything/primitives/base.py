@@ -471,7 +471,7 @@ class Primitive(nn.Module):
         dim = 1 if ar > 1.0 else 0
         factor = min(ar, 1 / ar)
         co = co.clone()
-        co[:, dim] = (co[:, dim] - 0.5) * factor + 0.5
+        co[..., dim] = (co[..., dim] - 0.5) * factor + 0.5
         return co
 
     @cached_property
@@ -483,7 +483,7 @@ class Primitive(nn.Module):
         dim = 1 if ar > 1.0 else 0
         factor = min(ar, 1 / ar)
         coords = self.centroids.clone()
-        coords[:, dim] = (coords[:, dim] - 0.5) / factor + 0.5
+        coords[..., dim] = (coords[..., dim] - 0.5) / factor + 0.5
         return coords
 
     @torch.no_grad()
@@ -904,6 +904,48 @@ class Primitive(nn.Module):
         for proc in self._sample_processors:
             sample = proc(sample, self)
         return sample
+
+    def forward_batched(
+        self,
+        co: Float[Tensor, "B Nc 2"],
+        indices: Integer[Tensor, "B Np_max"],
+        valid: Bool[Tensor, "B Np_max"],
+    ) -> SampleOutput:
+        """Sample one primitive subset per batch row.
+
+        Args:
+            co: Coordinates per batch row (B, Nc, 2).
+            indices: Primitive indices per row (B, Np_max); padded slots
+                are ignored via ``valid``.
+            valid: Boolean mask over the primitive axis (B, Np_max).
+
+        Returns:
+            SampleOutput with rgb (B, Nc, Np_max, 3) and weights
+            (B, Nc, Np_max). Invalid slots must be zeroed by the caller.
+
+        Notes:
+            The default implementation loops over rows through the normal
+            masked ``forward`` path, so every primitive — including custom
+            ones — works unchanged. Concrete primitives can override it
+            with a vectorised implementation.
+        """
+        B, Nc, _ = co.shape
+        rgbs, weights = [], []
+        for b in range(B):
+            mask = torch.zeros((len(self),), dtype=torch.bool, device=self.device)
+            self._pending_mask_indices = indices[b]
+            try:
+                with self.masked(mask):
+                    sample = self.forward(co[b])
+            finally:
+                self._pending_mask_indices = None
+            rgbs.append(sample.rgb)
+            weights.append(sample.weights)
+        return SampleOutput(
+            rgb=torch.stack(rgbs, dim=0),
+            weights=torch.stack(weights, dim=0) * valid[:, None, :],
+            co=co,
+        )
 
     @nomask
     @torch.no_grad()
