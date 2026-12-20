@@ -191,6 +191,7 @@ class Primitive(nn.Module):
         self._stable_params: set[str] = set()
         self._scalable_params: set[str] = set()
         self._context_masks: list[Bool[Tensor, N]] = []
+        self._pending_mask_indices: Integer[Tensor, "Nidx"] | None = None
         self._context_indices: list[Integer[Tensor, "Nidx"]] = []
         self._context_sizes: list[int] = []
         self._gather_cache: list[dict[str, Tensor]] = []
@@ -330,6 +331,11 @@ class Primitive(nn.Module):
         Args:
             mask: Boolean tensor where True=keep, False=remove.
 
+        Notes:
+            The sampler may set ``_pending_mask_indices`` to avoid a
+            device synchronisation; it is consumed here and ignored for
+            nested contexts.
+
         Yields:
             None.
         """
@@ -349,7 +355,13 @@ class Primitive(nn.Module):
                 )
         # One nonzero+gather index per context, shared by every batched
         # parameter access (boolean indexing would redo it each time).
-        idx = torch.nonzero(composed, as_tuple=True)[0]
+        provided = self._pending_mask_indices
+        self._pending_mask_indices = None
+        idx = (
+            torch.nonzero(composed, as_tuple=True)[0]
+            if provided is None or old_mask is not None
+            else provided
+        )
         size = self._raw_batched_size()
         self._context_masks.append(composed)
         self._context_indices.append(idx)
