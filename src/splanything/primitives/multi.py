@@ -60,6 +60,9 @@ class MultiPrimitive(Primitive):
         """
         nn.Module.__init__(self)
         self._context_masks: list[Bool[Tensor, N]] = []
+        self._context_indices: list[Tensor] = []
+        self._context_sizes: list[int] = []
+        self._gather_cache: list[dict[str, Tensor]] = []
         self._param_defs: dict[str, ParamDef] = {}
         self.primitives = nn.ModuleDict(primitives)
         self.register_buffer("_aspect_ratio", torch.tensor(1.0))

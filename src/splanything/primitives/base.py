@@ -191,6 +191,9 @@ class Primitive(nn.Module):
         self._stable_params: set[str] = set()
         self._scalable_params: set[str] = set()
         self._context_masks: list[Bool[Tensor, N]] = []
+        self._context_indices: list[Integer[Tensor, "Nidx"]] = []
+        self._context_sizes: list[int] = []
+        self._gather_cache: list[dict[str, Tensor]] = []
         self._property_cache: dict[str, Any] = {}
         self._cache_active: bool = False
         self._split_rules = []
@@ -320,7 +323,9 @@ class Primitive(nn.Module):
         """Context manager for implicit masking of batched parameters.
 
         When active, accessing batched parameters returns masked versions.
-        Supports nested contexts.
+        Supports nested contexts. The gathered parameter tensors are cached
+        for the duration of the context, so they must not be mutated in
+        place; use ``update_parameters`` outside the context instead.
 
         Args:
             mask: Boolean tensor where True=keep, False=remove.
@@ -330,22 +335,33 @@ class Primitive(nn.Module):
         """
         old_mask = self._context_masks[-1] if len(self._context_masks) > 0 else None
         if old_mask is None:
-            self._context_masks.append(mask)
+            composed = mask
         else:
             if mask.shape == old_mask.shape:
-                self._context_masks.append(old_mask & mask)
-            elif mask.shape[0] == old_mask.sum().item():
+                composed = old_mask & mask
+            elif mask.shape[0] == self._context_indices[-1].numel():
                 m = old_mask.clone()
                 m[old_mask] = m[old_mask] & mask
-                self._context_masks.append(m)
+                composed = m
             else:
                 raise ValueError(
                     "Mask incompatible within current nested mask context."
                 )
+        # One nonzero+gather index per context, shared by every batched
+        # parameter access (boolean indexing would redo it each time).
+        idx = torch.nonzero(composed, as_tuple=True)[0]
+        size = self._raw_batched_size()
+        self._context_masks.append(composed)
+        self._context_indices.append(idx)
+        self._context_sizes.append(size)
+        self._gather_cache.append({})
         try:
             yield
         finally:
             self._context_masks.pop()
+            self._context_indices.pop()
+            self._context_sizes.pop()
+            self._gather_cache.pop()
 
     @contextmanager
     def unmasked(self):
@@ -355,11 +371,20 @@ class Primitive(nn.Module):
             None.
         """
         old_masks = self._context_masks
+        old_indices = self._context_indices
+        old_sizes = self._context_sizes
+        old_cache = self._gather_cache
         self._context_masks = []
+        self._context_indices = []
+        self._context_sizes = []
+        self._gather_cache = []
         try:
             yield
         finally:
             self._context_masks = old_masks
+            self._context_indices = old_indices
+            self._context_sizes = old_sizes
+            self._gather_cache = old_cache
 
     @contextmanager
     def cache_properties(self):
@@ -493,12 +518,27 @@ class Primitive(nn.Module):
                 self._scalable_params.discard(name)
             self._param_defs[name] = new_def
 
+    def _raw_batched_size(self) -> int:
+        """First-dimension length of registered batched parameters."""
+        params = object.__getattribute__(self, "_parameters")
+        buffers = object.__getattribute__(self, "_buffers")
+        for name in self._batched_params:
+            raw = params.get(name)
+            if raw is None:
+                raw = buffers.get(name)
+            if raw is not None:
+                return raw.shape[0]
+        return 0
+
     def _batched_param(self, name: str) -> Any:
         """Fetch a batched parameter, applying the active mask if any.
 
         Looks up ``name`` in ``_parameters`` / ``_buffers`` (where nn.Module
         stores registered params/buffers) and returns the masked slice when
-        ``_context_mask`` is set, otherwise the raw tensor. Used by both
+        a mask context is active, otherwise the raw tensor. The boolean
+        mask is converted to an integer index once per context and the
+        gathered parameters are cached there, so repeated accesses do not
+        repeat the (synchronizing) boolean gather. Used by both
         ``__getattribute__`` and ``__len__`` so length and access agree.
 
         Args:
@@ -521,22 +561,20 @@ class Primitive(nn.Module):
             raise AttributeError(
                 f"{type(self).__name__!s} has no batched parameter {name!r}"
             )
-        msk = self._context_masks[-1] if len(self._context_masks) > 0 else None
-        if msk is None:
+        if len(self._context_masks) == 0:
             return p
-        if msk.shape[0] < p.shape[0]:
-            # Only happens if a split was done in masked context
-            msk = torch.cat(
-                [
-                    msk,
-                    torch.ones(
-                        p.shape[0] - msk.shape[0],
-                        device=msk.device,
-                        dtype=torch.bool,
-                    ),
-                ]
-            )
-        return p[msk]
+        idx = self._context_indices[-1]
+        size = self._context_sizes[-1]
+        if p.shape[0] > size:
+            # Only happens if a split was done in masked context: new rows
+            # are appended and kept, as with the old boolean-mask padding.
+            idx = torch.cat([idx, torch.arange(size, p.shape[0], device=p.device)])
+            self._context_indices[-1] = idx
+            self._context_sizes[-1] = p.shape[0]
+        cache = self._gather_cache[-1]
+        if name not in cache:
+            cache[name] = p.index_select(0, idx)
+        return cache[name]
 
     def __getattribute__(self, name: str) -> Any:
         batched = object.__getattribute__(self, "__dict__").get(
@@ -963,7 +1001,7 @@ class Primitive(nn.Module):
             if param.grad is not None:
                 grad = param.grad
                 if len(self._context_masks) > 0:
-                    grad = grad[self._context_masks[-1]]
+                    grad = grad.index_select(0, self._context_indices[-1])
                 grads[name] = grad
         return grads.items()
 
