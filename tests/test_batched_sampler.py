@@ -69,6 +69,16 @@ def test_fallback_path_for_multi_primitive(device):
     )
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernel requires CUDA")
+def test_fused_reduction_matches_eager(device):
+    torch.manual_seed(6)
+    p = GaussianPrimitive(size=40).to(device)
+    kwargs = dict(H=64, W=96, patch_size=16, max_batch=20_000, device=device)
+    eager = BatchedSampler(**kwargs, batch_size=8).rasterize(p)
+    fused = BatchedSampler(**kwargs, batch_size=8, fused=True).rasterize(p)
+    torch.testing.assert_close(eager, fused, atol=1e-5, rtol=1e-5)
+
+
 def test_batch_size_does_not_change_result(device):
     torch.manual_seed(4)
     p = GaussianPrimitive(size=30).to(device)

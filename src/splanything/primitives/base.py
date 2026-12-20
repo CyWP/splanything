@@ -947,6 +947,61 @@ class Primitive(nn.Module):
             co=co,
         )
 
+    def gather_params(
+        self,
+        indices: Integer[Tensor, "B Np"],
+        valid: Bool[Tensor, "B Np"],
+    ) -> dict[str, Tensor]:
+        """Gather all batched parameters for a batch of index rows.
+
+        Uses a single Triton kernel when available and falls back to
+        ``index_select`` otherwise. Returned tensors have shape
+        ``(B, Np, *param.shape[1:])`` with invalid rows zeroed.
+        """
+        params_obj = object.__getattribute__(self, "_parameters")
+        buffers_obj = object.__getattribute__(self, "_buffers")
+        names = list(self._batched_params)
+        raws = []
+        for name in names:
+            raw = params_obj.get(name)
+            if raw is None:
+                raw = buffers_obj.get(name)
+            raws.append(raw)
+
+        use_triton = not torch.is_grad_enabled() or not any(
+            raw.requires_grad for raw in raws if raw is not None
+        )
+        try:
+            if not use_triton:
+                raise RuntimeError("autograd path")
+            from ..rendering.fused import gather_packed
+
+            packed = gather_packed(raws, indices, valid)
+        except (ImportError, RuntimeError, ValueError):
+            flat = indices.reshape(-1)
+            packed = torch.cat(
+                [
+                    raw.index_select(0, flat).reshape(
+                        indices.shape[0], indices.shape[1], -1
+                    )
+                    for raw in raws
+                ],
+                dim=-1,
+            )
+
+        out, offset = {}, 0
+        for name, raw in zip(names, raws):
+            width = 1
+            for dim in raw.shape[1:]:
+                width *= dim
+            out[name] = (
+                packed[..., offset : offset + width]
+                .contiguous()
+                .view(indices.shape[0], indices.shape[1], *raw.shape[1:])
+            )
+            offset += width
+        return out
+
     @nomask
     @torch.no_grad()
     def append(self, other: Primitive, weight: float = 0.0) -> Primitive:

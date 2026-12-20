@@ -201,14 +201,13 @@ class GaussianPrimitive(Primitive):
 
         B, Nc, _ = co.shape
         Np = indices.shape[1]
-        params = object.__getattribute__(self, "_parameters")
-        flat = indices.reshape(-1)
-        thetas = params["thetas"].index_select(0, flat).view(B, Np)
-        centroids = params["centroids"].index_select(0, flat).view(B, Np, 2)
-        sigma_1 = params["sigma_1"].index_select(0, flat).view(B, Np)
-        sigma_2 = params["sigma_2"].index_select(0, flat).view(B, Np)
-        color = params["color"].index_select(0, flat).view(B, Np, 3)
-        alpha = params["alphas"].index_select(0, flat).view(B, Np)
+        params = self.gather_params(indices, valid)
+        thetas = params["thetas"]
+        centroids = params["centroids"]
+        sigma_1 = params["sigma_1"]
+        sigma_2 = params["sigma_2"]
+        color = params["color"]
+        alpha = params["alphas"]
 
         angle = (2 * torch.pi * thetas).unsqueeze(-1)
         cos, sin = torch.cos(angle), torch.sin(angle)
@@ -229,3 +228,30 @@ class GaussianPrimitive(Primitive):
         weights = weights * valid[:, None, :]
         rgb = color[:, None, :, :].expand(B, Nc, Np, 3)
         return SampleOutput(rgb=rgb, weights=weights, co=co)
+
+    def fused_pairwise_params(
+        self,
+        indices: Integer[Tensor, "B Np"],
+        valid: Bool[Tensor, "B Np"],
+    ) -> dict[str, Tensor] | None:
+        """Parameter descriptor for the generic fused pairwise kernel."""
+        if self._sample_processors:
+            return None
+        params = self.gather_params(indices, valid)
+        thetas = params["thetas"]
+        angle = (2 * torch.pi * thetas).unsqueeze(-1)
+        cos, sin = torch.cos(angle), torch.sin(angle)
+        B, Np = thetas.shape
+        R = torch.stack([cos, -sin, sin, cos], dim=-1).view(B, Np, 2, 2)
+        ref_axis = object.__getattribute__(self, "_buffers")["ref_axis"]
+        ax_1 = R @ ref_axis
+        ax_2 = torch.stack([ax_1[..., 1], -ax_1[..., 0]], dim=-1)
+        return {
+            "centroids": params["centroids"],
+            "ax1": ax_1,
+            "ax2": ax_2,
+            "sigma_1": params["sigma_1"],
+            "sigma_2": params["sigma_2"],
+            "alphas": params["alphas"],
+            "color": params["color"],
+        }

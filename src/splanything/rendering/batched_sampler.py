@@ -12,6 +12,7 @@ from torch import Tensor
 if TYPE_CHECKING:
     from ..primitives.base import Primitive
 from ..utils.img import ImgUtils
+from .fused import fused_pairwise_to_patches, fused_reduce_to_patches
 from .rasterizers.weighted import WeightedRasterizer
 from .sample_output import SampleOutput
 from .sampler import Sampler
@@ -27,13 +28,17 @@ class BatchedSampler(Sampler):
 
     Args:
         batch_size: Maximum number of groups per forward pass.
+        fused: If True, use the Triton kernel to reduce samples directly
+            into patch order. Inference only (no autograd support); other
+            configurations fall back to the torch path.
     """
 
-    def __init__(self, *args, batch_size: int = 8, **kwargs):
+    def __init__(self, *args, batch_size: int = 8, fused: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
         if batch_size < 1:
             raise ValueError("batch_size must be positive")
         self.batch_size = batch_size
+        self.fused = fused
 
     @torch.no_grad()
     def _plan(self, p: Primitive) -> list[tuple[list[tuple[int, int, int]], np.ndarray]]:
@@ -98,6 +103,18 @@ class BatchedSampler(Sampler):
             P, S, _ = self.co_patches.shape
             device = self.co_patches.device
             rows = self._plan(p)
+            use_fused = (
+                self.fused
+                and not lv
+                and not torch.is_grad_enabled()
+                and isinstance(self.rasterizer, WeightedRasterizer)
+                and self.rasterizer.top_k is None
+            )
+            out_flat = (
+                torch.empty((P * S, 4), device=device, dtype=self.co_patches.dtype)
+                if use_fused
+                else None
+            )
             gen, ids_out = [], []
             for start in range(0, len(rows), self.batch_size):
                 chunk = rows[start : start + self.batch_size]
@@ -112,7 +129,7 @@ class BatchedSampler(Sampler):
                 idx_pad = torch.zeros((B, Np_max), device=device, dtype=torch.long)
                 valid = torch.zeros((B, Np_max), device=device, dtype=torch.bool)
                 lengths = []
-                for b, (spec, union) in enumerate(chunk):
+                for b, (spec, mask) in enumerate(chunk):
                     flat = torch.cat(
                         [
                             torch.arange(pid * S + s, pid * S + e, device=device)
@@ -122,12 +139,20 @@ class BatchedSampler(Sampler):
                     n = flat.numel()
                     co_pad[b, :n] = self._flat_patches[flat]
                     ids_pad[b, :n] = flat
+                    ids_pad[b, n:] = -1  # padding: kernel skips these rows
                     co_valid[b, :n] = True
                     lengths.append(n)
-                    idx_np = np.flatnonzero(union).astype(np.int64)
+                    idx_np = np.flatnonzero(mask).astype(np.int64)
                     k = idx_np.size
                     idx_pad[b, :k] = torch.from_numpy(idx_np).to(device)
                     valid[b, :k] = True
+
+                spec = None
+                if use_fused and hasattr(p, "fused_pairwise_params"):
+                    spec = p.fused_pairwise_params(idx_pad, valid)
+                if spec is not None:
+                    fused_pairwise_to_patches(spec, co_pad, ids_pad, out_flat)
+                    continue
 
                 sample = p.forward_batched(co_pad, idx_pad, valid)
                 sample = SampleOutput(
@@ -135,11 +160,16 @@ class BatchedSampler(Sampler):
                     weights=sample.weights * co_valid[:, :, None],
                     co=sample.co,
                 )
+                if use_fused:
+                    fused_reduce_to_patches(sample.rgb, sample.weights, ids_pad, out_flat)
+                    continue
                 rgba = self._rasterize_batch(sample)
                 for b, n in enumerate(lengths):
                     gen.append(rgba[b, :n].cpu() if lv else rgba[b, :n])
                     ids_out.append(ids_pad[b, :n].cpu() if lv else ids_pad[b, :n])
 
+            if use_fused:
+                return ImgUtils.assemble_patches(out_flat.view(P, S, 4), *self.padded_dims)
             rows_rgba = torch.cat(gen, dim=0)
             all_ids = torch.cat(ids_out, dim=0)
             inverse = torch.empty_like(all_ids)
