@@ -3,17 +3,32 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import torch
-from jaxtyping import Bool, Float
+from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
 if TYPE_CHECKING:
     from ..primitives import Primitive
+from ..utils.hilbert import hilbert_order
 from ..utils.img import ImgUtils, Splimage
 from .rasterizers.base import Rasterizer
 from .rasterizers.weighted import WeightedRasterizer
+
+
+class SampleGroup(NamedTuple):
+    """Rasterized samples with their coordinates and native patch IDs.
+
+    Attributes:
+        sample: RGBA values per coordinate row.
+        co: Coordinates corresponding to each row of ``sample``.
+        patch_ids: Native row-major patch ID of each coordinate row.
+    """
+
+    sample: Float[Tensor, "S 4"]
+    co: Float[Tensor, "S 2"]
+    patch_ids: Integer[Tensor, "S"]
 
 
 class Sampler:
@@ -33,6 +48,9 @@ class Sampler:
         padding: Padding around the image as (top, bottom, left, right).
         low_vram: If True, ``rasterize`` offloads partial results to CPU.
         device: Device of the patch coordinate tensors.
+        hilbert: If True, traverse patches in Hilbert order so contiguous
+            runs share a masked forward pass when ``max_batch`` is set.
+            Defaults to native row-major order.
 
     Notes:
         - Coordinates are in normalized [0, 1] space.
@@ -49,6 +67,7 @@ class Sampler:
         padding: tuple[int, int, int, int] = (0, 0, 0, 0),
         low_vram: bool = False,
         device: torch.device = torch.device("cpu"),
+        hilbert: bool = False,
     ):
         """Initialize the sampler.
 
@@ -63,12 +82,14 @@ class Sampler:
             padding: Padding as (top, bottom, left, right).
             low_vram: If True, ``rasterize`` offloads partial results to CPU.
             device: Device for the patch coordinate tensors.
+            hilbert: If True, traverse patches in Hilbert order.
         """
         self.device = device
         self.H = H
         self.W = W
         self.max_batch = max_batch
         self.low_vram = low_vram
+        self.hilbert = hilbert
         self.set_patch_size(patch_size, padding)
         self.rasterizer = WeightedRasterizer() if rasterizer is None else rasterizer
         self.padding = padding
@@ -87,6 +108,29 @@ class Sampler:
         self.co_patches, self.co_centers = ImgUtils.get_patches(
             self.H, self.W, device=self.device, patch_size=patch_size, padding=padding
         )
+        t, b, l, r = padding
+        ph, pw = self.H + t + b, self.W + l + r
+        if patch_size > max(ph, pw):
+            self._grid_ny, self._grid_nx = 1, 1
+        else:
+            self._grid_ny = (ph + patch_size - 1) // patch_size
+            self._grid_nx = (pw + patch_size - 1) // patch_size
+        self._order = (
+            hilbert_order(self._grid_ny, self._grid_nx).tolist()
+            if self.hilbert
+            else list(range(self.co_patches.shape[0]))
+        )
+
+    def set_dimensions(self, H: int, W: int):
+        """Set the image dimensions and rebuild the patch coordinate grids.
+
+        Args:
+            H: Image height.
+            W: Image width.
+        """
+        self.H = H
+        self.W = W
+        self.set_patch_size(self.patch_size, self.padding)
 
     def set_padding(self, padding: tuple[int, int, int, int]):
         """Change the padding and rebuild the patch coordinate grids.
@@ -123,46 +167,35 @@ class Sampler:
     @property
     def num_patches(self) -> int:
         """Number of sampling patches."""
-        if self.patch_size is None:
-            return 1
         return self.co_patches.shape[0]
 
-    def samples(
-        self, p: Primitive, verbose: bool = False
-    ) -> Iterator[tuple[Float[Tensor, "S C"], Float[Tensor, "S 2"]]]:
-        """Yield rasterized sample batches with their coordinates.
+    def _groups(self, p: Primitive, verbose: bool = False) -> Iterator[SampleGroup]:
+        """Yield sample groups in traversal order.
 
-        Args:
-            p: Primitive to sample.
-            verbose: If True, show a rich progress bar.
-
-        Yields:
-            Tuple of (RGBA tensor (S, 4), coordinates (S, 2)) per step,
-            where S is the number of coordinates in the current patch,
-            patch batch, or chunk.
-
-        Notes:
-            - Raises ValueError if the primitive is on a different device.
-            - Per-patch primitive masks limit the active primitive set.
-            - With ``max_batch`` set, multiple patches are batched per
-              step; a single patch exceeding the budget is chunked by
-              its pixels.
+        Unlike the public :meth:`samples`, groups follow Hilbert order
+        when enabled; ``patch_ids`` records the native patch ID of every
+        coordinate row so :meth:`rasterize` can undo the traversal,
+        including when a patch was split into chunks.
         """
         if p.device != self.device:
             raise ValueError(
                 f"Sampler and primitive must be on same device. Currently: {self.device}, {p.device}."
             )
-        patches = self.co_patches
-        centers = self.co_centers
+        traversal = self._order
         rasterizer = self.rasterizer
         max_batch = self.max_batch
-        P, S, C = patches.shape
+        patches = self.co_patches
+        P, S, _ = patches.shape
+        device = patches.device
         patch_sizes = torch.full(
-            (P,), S if P == 1 else int(S**0.5), dtype=torch.long, device=patches.device
+            (P,), S if P == 1 else int(S**0.5), dtype=torch.long, device=device
         )
-        H = torch.full((P,), self.H, dtype=torch.long, device=patches.device)
-        W = torch.full((P,), self.W, dtype=torch.long, device=patches.device)
-        patch_masks = p.patch_mask(centers, patch_sizes, H, W)  # [P, N]
+        hs = torch.full((P,), self.H, dtype=torch.long, device=device)
+        ws = torch.full((P,), self.W, dtype=torch.long, device=device)
+        # Masks are computed in native grid order so groups can use native
+        # patch ids throughout; ``_order`` only decides traversal.
+        patch_masks = p.patch_mask(self.co_centers, patch_sizes, hs, ws)  # [P, N]
+        sums = patch_masks.sum(dim=1)  # [P,]
 
         def _compute_patch(batch: Float[Tensor, "S 2"], mask: Bool[Tensor, N]):
             nonlocal p
@@ -177,52 +210,75 @@ class Sampler:
             task = progress.add_task("[green]Sampling...", total=P)
             progress.start()
 
-        # If there is no max batch size, just compute per patch.
-        if max_batch is None:
-            for i in range(P):
-                if verbose:
-                    progress.update(task, completed=i)
-                yield _compute_patch(patches[i], patch_masks[i]), patches[i]
-            if verbose:
-                progress.stop()
-            return
-        patch_mask_sums = patch_masks.sum(dim=1)  # [P,]
         i = 0
-        while i < P:
+        while i < len(traversal):
+            pid = traversal[i]
+            i += 1
+            group = [pid]
+            # Fresh mask per group: autograd saves it in IndexBackward0,
+            # so it must never be mutated in place across yields.
+            mask = patch_masks[pid].clone()
+            co_size = S
+            oversized = max_batch is not None and sums[pid].item() * S >= max_batch
+            if max_batch is not None and not oversized:
+                while i < len(traversal):
+                    cand = traversal[i]
+                    if (mask.sum() + sums[cand]).item() * (co_size + S) >= max_batch:
+                        break
+                    mask = mask | patch_masks[cand]
+                    co_size += S
+                    group.append(cand)
+                    i += 1
             if verbose:
                 progress.update(task, completed=i)
-            acc_patches = []
-            co_size = 0
-            # Fresh mask per group: the mask is saved by autograd
-            # (IndexBackward0 of the primitive's masked indexing), so it
-            # must never be mutated in place across yields — otherwise a
-            # single end-of-epoch backward over all batches fails with an
-            # in-place version-counter error.
-            mask = torch.zeros((len(p),), dtype=torch.bool, device=patches.device)
-            while (
-                i < P
-                and (mask.sum() + patch_mask_sums[i]).item() * (co_size + S) < max_batch
-            ):
-                mask = mask | patch_masks[i]
-                co_size += S
-                acc_patches.append(patches[i])
-                i += 1
-            if len(acc_patches) == 0:
-                # Single patch too large: chunk its pixels.
-                chunk = max(1, max_batch // max(patch_mask_sums[i].item(), 1))
-                mask = patch_masks[i]
-                s = 0
-                N = patches[i].shape[0]
-                while s < N:
-                    e = min(s + chunk, N)
-                    yield _compute_patch(patches[i][s:e], mask), patches[i][s:e]
-                    s = e
-                i += 1
+            if len(group) == 1:
+                co = patches[pid]
+                ids = torch.full((S,), pid, dtype=torch.long, device=device)
             else:
-                batch_co = torch.cat(acc_patches, dim=0)
-                yield _compute_patch(batch_co, mask), batch_co
+                co = torch.cat([patches[g] for g in group], dim=0)
+                ids = torch.cat(
+                    [
+                        torch.full((S,), g, dtype=torch.long, device=device)
+                        for g in group
+                    ],
+                    dim=0,
+                )
+            if oversized:
+                # Single patch too large: chunk its pixels.
+                chunk = max(1, max_batch // max(sums[pid].item(), 1))
+                s = 0
+                while s < co.shape[0]:
+                    e = min(s + chunk, co.shape[0])
+                    yield SampleGroup(_compute_patch(co[s:e], mask), co[s:e], ids[s:e])
+                    s = e
+            else:
+                yield SampleGroup(_compute_patch(co, mask), co, ids)
         if verbose:
             progress.stop()
+
+    def samples(
+        self, p: Primitive, verbose: bool = False
+    ) -> Iterator[tuple[Float[Tensor, "S C"], Float[Tensor, "S 2"]]]:
+        """Yield rasterized sample batches with their coordinates.
+
+        Args:
+            p: Primitive to sample.
+            verbose: If True, show a rich progress bar.
+
+        Yields:
+            Tuple of (RGBA tensor (S, 4), coordinates (S, 2)) per step,
+            where S is the number of coordinates in the current patch,
+            patch batch, or chunk. Patches follow Hilbert order when enabled.
+
+        Notes:
+            - Raises ValueError if the primitive is on a different device.
+            - Per-patch primitive masks limit the active primitive set.
+            - With ``max_batch`` set, multiple patches are batched per
+              step; a single patch exceeding the budget is chunked by
+              its pixels.
+        """
+        for group in self._groups(p, verbose=verbose):
+            yield group.sample, group.co
 
     def rasterize(
         self,
@@ -259,12 +315,15 @@ class Sampler:
             saved = None
         try:
             P, S, _ = self.co_patches.shape
-            gen = []
-            for sample, _ in self.samples(p, verbose=verbose):
-                if lv:
-                    sample = sample.cpu()
-                gen.append(sample)
-            patch_gen = torch.cat(gen, dim=0).reshape(P, S, 4)
+            gen, ids = [], []
+            for group in self._groups(p, verbose=verbose):
+                gen.append(group.sample.cpu() if lv else group.sample)
+                ids.append(group.patch_ids.cpu())
+            # Restore native row-major patch order before assembly; stable
+            # sorting also preserves pixel order within chunked patches.
+            rows = torch.cat(gen, dim=0)
+            order = torch.argsort(torch.cat(ids, dim=0), stable=True)
+            patch_gen = rows[order].reshape(P, S, 4)
             H, W = self.padded_dims
             return ImgUtils.assemble_patches(patch_gen, H, W)
         finally:
@@ -303,6 +362,7 @@ class Sampler:
         rasterizer: Rasterizer | None = None,
         padding: tuple[int, int, int, int] = (0, 0, 0, 0),
         device: torch.device = torch.device("cpu"),
+        hilbert: bool = False,
     ) -> Sampler:
         """Create a sampler configured for training-time rendering.
 
@@ -320,6 +380,7 @@ class Sampler:
                 ``WeightedRasterizer``.
             padding: Padding as (top, bottom, left, right).
             device: Device for the patch coordinate tensors.
+            hilbert: If True, traverse patches in Hilbert order.
 
         Returns:
             Sampler configured for training.
@@ -333,4 +394,5 @@ class Sampler:
             padding=padding,
             low_vram=False,
             device=device,
+            hilbert=hilbert,
         )
