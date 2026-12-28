@@ -117,8 +117,16 @@ class PreviewWindow(Callback):
             import tkinter
 
             if isinstance(e, tkinter.TclError):
-                _logger.info("Preview closed, stopping training.")
-                trainer.stop()
+                if window._toplevel is None:
+                    # The window never opened (no display / X auth):
+                    # degrade to save-only previews and keep training.
+                    _logger.warning(
+                        f"Preview window unavailable ({e}); "
+                        "continuing with save-only previews."
+                    )
+                else:
+                    _logger.info("Preview closed, stopping training.")
+                    trainer.stop()
             else:
                 raise
 
