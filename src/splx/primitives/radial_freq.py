@@ -35,21 +35,25 @@ class RadialFreqInitializer(Initializer):
 
 
 class RadialFreqPrimitive(Primitive):
-    """Radial-frequency splat: a sun-like primitive with angular ray modulation.
+    """Radial-frequency splat: an isotropic Gaussian with angular ray modulation.
 
-    The weight falloff is an isotropic Gaussian on the radial distance from
-    the centroid (using a single ``sigma`` scale), modulated by a sinusoid of
-    the angle ``theta(centroid, co)`` from the centroid to the coordinate.
-    The number of rays is controlled by ``freq`` and their phase offset by
-    ``thetas``.
+    The weight is ``exp(-d**2 / (2*sigma**2)) * modulation * alphas``, where
+    ``d = ||co - centroids||`` and
+    ``modulation = floor + (1 - floor) * (0.5 * sin(thetas + freq * angle) + 0.5)``
+    with ``floor = sigmoid(self.floor)`` and ``angle = atan2(dy, dx)``.
+    ``freq`` controls the number of rays and ``thetas`` their phase. The RGB
+    color interpolates by the fractional ray phase ``(thetas + angle / pi) % 1``:
+    ``color_1 * phase + color_2 * (1 - phase)``.
 
     Attributes:
-        thetas: Per-primitive ray phase offset in [0, 1] (scaled by 2*pi).
-        centroids: Center positions (N, 2).
-        sigma: Single radial falloff scale (N,).
-        freq: Per-primitive angular frequency of the ray modulation (N,).
-        color: Per-primitive color (N, 3).
-        alphas: Per-primitive opacity (N,).
+        thetas: Phase offset added to ``freq * angle`` (B, N).
+        centroids: Center positions in normalized coordinates (B, N, 2).
+        sigma: Radial Gaussian scale (B, N).
+        floor: Minimum ray modulation before ``sigmoid`` (B, N).
+        freq: Angular frequency of the ray modulation (B, N).
+        color_1: Color at phase 1 (B, N, 3).
+        color_2: Color at phase 0 (B, N, 3).
+        alphas: Peak opacity (B, N).
     """
 
     _sigma_cutoff = 2.5
@@ -78,28 +82,26 @@ class RadialFreqPrimitive(Primitive):
         """Scale parameters used by refinement/splitting.
 
         Returns:
-            Tuple of (sigma * _sigma_cutoff, sigma * _sigma_cutoff), each (N,).
+            Tuple of (sigma * _sigma_cutoff, sigma * _sigma_cutoff), each (B, N).
         """
         s = self.sigma * self._sigma_cutoff
         return (s, s)
 
     @primitive_property(per_splat=True, cached=True)
     def areas(self) -> Float[Tensor, "B N"]:
-        """Approximate area of each primitive.
+        """Area of the ``_sigma_cutoff``-sigma disc, shape (B, N).
 
-        Returns:
-            Tensor of shape (N,) with area values
-            (sigma * _sigma_cutoff)**2 * pi.
+        Equals ``(sigma * _sigma_cutoff)**2 * pi``.
         """
         return (self.sigma * self._sigma_cutoff) ** 2 * math.pi
 
     @primitive_property(per_splat=True, cached=True)
-    def orientations(self) -> Float[Tensor, "B N 2"]:
+    def orientations(self) -> Float[Tensor, "B 2 N"]:
         """Unit direction vectors along each primitive's ray phase offset.
 
         Returns:
-            Direction vectors (N, 2) computed from thetas as
-            (cos(2*pi*thetas), sin(2*pi*thetas)).
+            Direction vectors (B, 2, N) computed from thetas as
+            ``(cos(2*pi*thetas), sin(2*pi*thetas))``.
         """
         ang = 2 * math.pi * self.thetas
         return torch.stack([torch.cos(ang), torch.sin(ang)], dim=1)
@@ -151,8 +153,8 @@ class RadialFreqPrimitive(Primitive):
         """Sample modulated weights at coordinates.
 
         Computes an isotropic Gaussian falloff on radial distance and
-        modulates it by ``sin(2*pi*thetas + freq * theta(centroid, co))``,
-        then scales by alpha.
+        modulates it by ``sin(thetas + freq * atan2(dy, dx))`` with a
+        ``sigmoid(floor)`` floor, then scales by alpha.
 
         Args:
             co: Coordinates to sample at (B, Nc, 2).

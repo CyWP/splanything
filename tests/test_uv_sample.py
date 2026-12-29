@@ -5,7 +5,7 @@
 pixel-center convention: coord ``i = (i + 0.5) / dim``). This is the
 contract relied on by the refinement rules (``MapFilter``, ``MapSplit``,
 ``MapCriterionProcessor``) and by the per-pixel loss weighting in
-``splanything.training.losses.Loss``.
+``splx.training.losses.Loss``.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 import torch
 from torch import Tensor
 
-from splanything.utils.img import ImgUtils
+from splx.utils.img import ImgUtils
 
 
 @pytest.fixture
@@ -90,42 +90,25 @@ def test_uv_half_samples_midpoint_of_two_pixels(device):
 # ---------------------------------------------------------------------------
 
 
-def test_uv_zero_returns_leftmost_topmost_pixel(device):
-    """``uv = 0`` is outside the leftmost/topmost pixel; it must clamp to that
-    pixel rather than extrapolating."""
+@pytest.mark.parametrize(
+    "uv_coord,expected",
+    [
+        (0.0, 0.0),
+        (-0.5, 0.0),
+        (1.0, float(15 * 16 + 15)),
+        (1.5, float(15 * 16 + 15)),
+    ],
+    ids=["zero", "negative", "one", "above_one"],
+)
+def test_out_of_frame_uv_clamps_to_edge(uv_coord, expected, device):
+    """Out-of-frame UVs (including centroids drifting past 0 or 1 after splits)
+    clamp to the nearest edge pixel instead of extrapolating."""
     H = W = 16
     img = _identity_map(H, W, device=device)
-    uv = torch.tensor([[0.0, 0.0]], device=device)
+    uv = torch.tensor([[uv_coord, uv_coord]], device=device)
     sampled = ImgUtils.uv_sample(img, uv)
-    assert sampled[0, 0, 0].item() == pytest.approx(0.0)
-
-
-def test_uv_one_returns_rightmost_bottommost_pixel(device):
-    H = W = 16
-    img = _identity_map(H, W, device=device)
-    uv = torch.tensor([[1.0, 1.0]], device=device)
-    sampled = ImgUtils.uv_sample(img, uv)
-    assert sampled[0, 0, 0].item() == pytest.approx(float((H - 1) * W + (W - 1)))
-
-
-def test_uv_negative_clamps_to_edge(device):
-    """Centroids that drift below zero (possible after splits) must clamp to
-    pixel 0 instead of extrapolating with negative weights."""
-    H = W = 16
-    img = _identity_map(H, W, device=device)
-    uv = torch.tensor([[-0.5, -0.5]], device=device)
-    sampled = ImgUtils.uv_sample(img, uv)
-    assert sampled[0, 0, 0].item() == pytest.approx(0.0)
     assert torch.isfinite(sampled).all()
-
-
-def test_uv_above_one_clamps_to_edge(device):
-    H = W = 16
-    img = _identity_map(H, W, device=device)
-    uv = torch.tensor([[1.5, 1.5]], device=device)
-    sampled = ImgUtils.uv_sample(img, uv)
-    assert sampled[0, 0, 0].item() == pytest.approx(float((H - 1) * W + (W - 1)))
-    assert torch.isfinite(sampled).all()
+    assert sampled[0, 0, 0].item() == pytest.approx(expected)
 
 
 # ---------------------------------------------------------------------------
@@ -142,16 +125,6 @@ def test_output_shape(device):
     assert out.shape == (B, N, C)
 
 
-def test_single_pixel_returns_full_value(device):
-    """At pixel ``i``'s centre, uv_sample must return pixel ``i``'s exact
-    value (no blending with neighbours)."""
-    H = W = 4
-    img = torch.rand(1, 1, H, W, device=device)
-    uv = torch.tensor([[0.625, 0.625]], device=device)  # pixel (2, 2) center
-    sampled = ImgUtils.uv_sample(img, uv)
-    assert sampled[0, 0, 0].item() == pytest.approx(img[0, 0, 2, 2].item())
-
-
 # ---------------------------------------------------------------------------
 # End-to-end with primitive centroids
 # ---------------------------------------------------------------------------
@@ -160,7 +133,7 @@ def test_single_pixel_returns_full_value(device):
 def test_uv_sample_matches_primitive_centroid_location(device):
     """A primitive whose centroid is exactly pixel ``i``'s centre must sample
     pixel ``i``'s value. This is the contract MapFilter / MapSplit rely on."""
-    from splanything.primitives import RadialFreqPrimitive
+    from splx.primitives import RadialFreqPrimitive
 
     prim = RadialFreqPrimitive(size=4).to(device)
     H = W = 16

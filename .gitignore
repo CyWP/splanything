@@ -1,5 +1,6 @@
 #Opencode
 .opencode/
+.agents/
 
 #Test runs
 test_runs/

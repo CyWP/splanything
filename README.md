@@ -1,8 +1,8 @@
-# splanything
+# splx
 
 *Splat any differentiable function.*
 
-`splanything` reconstructs images by fitting trainable geometric primitives — cubic fans,
+`splx` reconstructs images by fitting trainable geometric primitives — cubic fans,
 Gaussians, radial-frequency splats, stars — to a target image through gradient descent.
 Each primitive is a batch of splat instances with trainable parameters (position, shape,
 rotation, color, opacity); the fitted primitive can then be re-rendered at any resolution.
@@ -61,10 +61,10 @@ processors (`-g/--generate`).
 
 | Module | Contents |
 | --- | --- |
-| `splanything.primitives` | `Primitive` base class, `CubicFanPrimitive`, `GaussianPrimitive`, `RadialFreqPrimitive`, `StarPrimitive`, `MetaPrimitive`, `MultiPrimitive`; `initializers/` and `splitters/` |
-| `splanything.rendering` | `Sampler`, `SampleOutput`; `rasterizers/`, `processors/` |
-| `splanything.training` | `Trainer`, `OptimizerWrapper`; `losses/`, `callbacks/`, `refinement/`, `regularizers/` |
-| `splanything.utils` | `ImgUtils` static image ops and the `Splimage` image wrapper |
+| `splx.primitives` | `Primitive` base class, `CubicFanPrimitive`, `GaussianPrimitive`, `RadialFreqPrimitive`, `StarPrimitive`, `MetaPrimitive`, `MultiPrimitive`; `initializers/` and `splitters/` |
+| `splx.rendering` | `Sampler`, `SampleOutput`; `rasterizers/`, `processors/` |
+| `splx.training` | `Trainer`, `OptimizerWrapper`; `losses/`, `callbacks/`, `refinement/`, `regularizers/` |
+| `splx.utils` | `ImgUtils` static image ops and the `Splimage` image wrapper |
 
 The top-level package exposes only these subpackages plus `ImgUtils`; import classes from
 their subpackages.

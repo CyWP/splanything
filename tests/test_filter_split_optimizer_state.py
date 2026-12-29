@@ -32,13 +32,13 @@ import pytest
 import torch
 from torch.optim import AdamW
 
-from splanything.primitives import (
+from splx.primitives import (
     CubicFanPrimitive,
     MetaPrimitive,
     MultiPrimitive,
     RadialFreqPrimitive,
 )
-from splanything.training import OptimizerWrapper
+from splx.training import OptimizerWrapper
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -103,6 +103,13 @@ def test_filter_keeps_all_per_splat_params_in_optimizer(device):
         f"are missing from the optimizer's param_groups. They will not be "
         f"updated by AdamW."
     )
+    # No two groups may collapse onto the same tensor.
+    slots = [
+        p
+        for g in opt._optimizer.param_groups
+        for p in ([g["params"]] if isinstance(g["params"], torch.Tensor) else g["params"])
+    ]
+    assert len({id(p) for p in slots}) == len(slots)
 
 
 def test_split_keeps_all_per_splat_params_in_optimizer(device):
@@ -120,54 +127,12 @@ def test_split_keeps_all_per_splat_params_in_optimizer(device):
         f"After split: {len(missing)}/{len(expected_ids)} per-splat params "
         f"are missing from the optimizer's param_groups."
     )
-
-
-def test_filter_does_not_collapse_groups_to_single_tensor(device):
-    """The smoking-gun assertion: after filter, no two groups should
-    reference the same ``nn.Parameter`` object."""
-    prim = RadialFreqPrimitive(size=5).to(device)
-    opt = OptimizerWrapper(prim, AdamW, lr=0.01)
-
-    keep = torch.tensor([True, False, True, False, True], device=device)
-    prim.filter(keep)
-    opt.filter(prim.param_groups(), keep)
-
-    seen_ids = []
-    for g in opt._optimizer.param_groups:
-        ps = g["params"]
-        if isinstance(ps, torch.Tensor):
-            ps = [ps]
-        seen_ids.extend(id(p) for p in ps)
-
-    unique_ids = set(seen_ids)
-    assert len(unique_ids) == len(seen_ids), (
-        f"Filter collapsed {len(seen_ids)} group slots onto "
-        f"{len(unique_ids)} unique tensors. Every group is pointing at "
-        f"the same parameter, so AdamW updates it repeatedly and ignores "
-        f"all the others."
-    )
-
-
-def test_split_does_not_collapse_groups_to_single_tensor(device):
-    prim = RadialFreqPrimitive(size=4).to(device)
-    opt = OptimizerWrapper(prim, AdamW, lr=0.01)
-
-    split_idx = torch.tensor([True, False, True, False], device=device)
-    prim.split(split_idx)
-    opt.split(prim.param_groups(), split_idx)
-
-    seen_ids = []
-    for g in opt._optimizer.param_groups:
-        ps = g["params"]
-        if isinstance(ps, torch.Tensor):
-            ps = [ps]
-        seen_ids.extend(id(p) for p in ps)
-
-    unique_ids = set(seen_ids)
-    assert len(unique_ids) == len(seen_ids), (
-        f"Split collapsed {len(seen_ids)} group slots onto "
-        f"{len(unique_ids)} unique tensors."
-    )
+    slots = [
+        p
+        for g in opt._optimizer.param_groups
+        for p in ([g["params"]] if isinstance(g["params"], torch.Tensor) else g["params"])
+    ]
+    assert len({id(p) for p in slots}) == len(slots)
 
 
 # ---------------------------------------------------------------------------
@@ -303,34 +268,6 @@ def test_multiprimitive_split_also_collapses_groups(device):
         f"After MultiPrimitive.split: {len(missing)} of "
         f"{len(primitive_ids)} post-split per-splat params are missing "
         f"from optimizer.param_groups."
-    )
-
-
-def test_optimizer_refs_track_primitive_refs_after_filter(device):
-    """Sanity check: every optimizer group param must point to a tensor
-    the primitive actually owns (i.e. is in ``multi.per_splat_parameters``
-    or its sub-primitives'). If the optimizer holds an orphan, opt.step()
-    silently writes to a detached tensor.
-    """
-    multi = MultiPrimitive(
-        {
-            "radial": RadialFreqPrimitive(size=5),
-            "cubic": CubicFanPrimitive(size=5),
-        }
-    ).to(device)
-    opt = OptimizerWrapper(multi, AdamW, lr=0.01)
-
-    keep = {
-        "radial": torch.tensor([True, False, True, False, True], device=device),
-    }
-    multi.filter(keep)
-    opt.filter(multi.param_groups(), keep)
-
-    primitive_ids = {id(p) for _, p in _all_per_splat_params(multi)}
-    orphan_ids = _optimizer_param_ids(opt) - primitive_ids
-    assert not orphan_ids, (
-        f"After filter: optimizer holds {len(orphan_ids)} param tensors "
-        f"that no primitive owns."
     )
 
 

@@ -14,22 +14,23 @@ from .base import ParamDef, Primitive, primitive_property
 class StarPrimitive(Primitive):
     """Star-shaped primitive with exponential radial falloff.
 
-    Each instance is an oriented star: ``thetas`` rotates a pair of
-    perpendicular axes, and the radial falloff range varies with the
-    angle to the nearest star axis, producing ``n_axes`` pointed rays.
+    Weight at coordinate ``co`` is ``alpha * exp(-dist / angular_range)``,
+    where ``dist = ||co - centroids||`` and ``angular_range`` oscillates
+    between the smaller and larger of ``|range_1|`` and ``|range_2|`` with
+    period ``pi / n_axes`` radians, aligned with ``thetas``. ``thetas`` is
+    an angle in radians.
 
     Attributes:
-        centroids: Center positions (N, 2).
-        thetas: Rotation of each star in radians (N,).
-        range_1: Extent along the first axis (N,).
-        range_2: Extent along the second axis (N,).
-        color: Per-primitive color (N, 3).
-        alphas: Opacity (N,).
-        n_axes: Number of star points.
+        centroids: Center positions in normalized coordinates (B, N, 2).
+        thetas: Rotation of the star axes in radians (B, N).
+        range_1: Extent along the first axis (B, N).
+        range_2: Extent along the second axis (B, N).
+        color: Per-primitive RGB color (B, N, 3).
+        alphas: Peak opacity at the centroid (B, N).
 
     Construction:
         StarPrimitive(size, n_axes=2, **kwargs): ``n_axes`` sets the
-        number of star points; other kwargs are forwarded to
+        number of ray pairs; other kwargs are forwarded to
         ``Primitive.__init__``.
     """
 
@@ -66,7 +67,7 @@ class StarPrimitive(Primitive):
         """Sorted absolute extents per primitive.
 
         Returns:
-            Tuple of (rng_min, rng_max), each (N,).
+            Tuple of (rng_min, rng_max), each (B, N).
         """
         rng_1, rng_2 = self.range_1.abs(), self.range_2.abs()
         rng_mask = rng_1 < rng_2
@@ -75,13 +76,13 @@ class StarPrimitive(Primitive):
         return rng_min, rng_max
 
     @primitive_property(per_splat=True, cached=True)
-    def rng_1(self) -> tuple[Float[Tensor, "B N"]]:
-        """Minimum of the two absolute ranges (N,)."""
+    def rng_1(self) -> Float[Tensor, "B N"]:
+        """Minimum of the two absolute ranges, shape (B, N)."""
         return self.ranges[0]
 
     @primitive_property(per_splat=True, cached=True)
-    def rng_2(self) -> tuple[Float[Tensor, "B N"]]:
-        """Maximum of the two absolute ranges (N,)."""
+    def rng_2(self) -> Float[Tensor, "B N"]:
+        """Maximum of the two absolute ranges, shape (B, N)."""
         return self.ranges[1]
 
     @primitive_property(per_splat=True, cached=True)
@@ -89,7 +90,7 @@ class StarPrimitive(Primitive):
         """Perpendicular axes from the star rotation.
 
         Returns:
-            Tuple of (ax_1, ax_2), each (N, 2); ax_2 is ax_1 rotated
+            Tuple of (ax_1, ax_2), each (B, N, 2); ax_2 is ax_1 rotated
             90 degrees counterclockwise.
         """
         c = torch.cos(self.thetas)
@@ -100,11 +101,9 @@ class StarPrimitive(Primitive):
 
     @primitive_property(per_splat=True, cached=True)
     def axis_angles(self) -> Float[Tensor, "B N A"]:
-        """Angles of the star's axis directions.
+        """Angles of the star's axis directions, shape (B, N, n_axes).
 
-        Returns:
-            Angles (N, n_axes), evenly spaced over 2*pi starting at
-            ``thetas``.
+        Evenly spaced over 2*pi starting at ``thetas``.
         """
         n = self._n_axes
         return (
@@ -116,7 +115,7 @@ class StarPrimitive(Primitive):
 
     @primitive_property(per_splat=True, cached=True)
     def areas(self) -> Float[Tensor, "B N"]:
-        """Approximate area of each primitive (2 * |range_1 * range_2|)."""
+        """Approximate area of each primitive, shape (B, N): ``2 * |range_1 * range_2|``."""
         return (2 * self.range_1 * self.range_2).abs()
 
     @primitive_property(per_splat=True, cached=True)
@@ -124,7 +123,7 @@ class StarPrimitive(Primitive):
         """Scale parameters used by refinement/splitting.
 
         Returns:
-            Tuple of (range_1, range_2), each (N,).
+            Tuple of (range_1, range_2), each (B, N).
         """
         return (self.range_1, self.range_2)
 

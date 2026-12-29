@@ -15,7 +15,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from splanything.primitives import (
+from splx.primitives import (
     CubicFanPrimitive,
     GaussianPrimitive,
     MetaPrimitive,
@@ -26,8 +26,8 @@ from splanything.primitives import (
     RadialFreqPrimitive,
     StarPrimitive,
 )
-from splanything.primitives.base import primitive_property
-from splanything.rendering import BatchedSampler, Sampler
+from splx.primitives.base import primitive_property
+from splx.rendering import BatchedSampler, Sampler
 
 
 class WeirdPrimitive(Primitive):

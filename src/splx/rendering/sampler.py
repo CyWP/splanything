@@ -182,7 +182,7 @@ class Sampler:
         """Number of sampling patches."""
         return self.co_patches.shape[0]
 
-    def _groups(self, p: Primitive, verbose: bool = False) -> Iterator[SampleGroup]:
+    def _groups(self, p: Primitive) -> Iterator[SampleGroup]:
         """Yield sample groups in traversal order.
 
         Unlike the public :meth:`samples`, groups follow Hilbert order
@@ -198,7 +198,7 @@ class Sampler:
         rasterizer = self.rasterizer
         max_batch = self.max_batch
         patches = self.co_patches
-        P, S, _ = patches.shape
+        S = patches.shape[1]
         device = patches.device
         # Masks are computed in native grid order so groups can use native
         # patch ids throughout; ``_order`` only decides traversal.
@@ -224,13 +224,6 @@ class Sampler:
         ):
             with p.masked(mask, indices=idx):
                 return rasterizer(p(batch.unsqueeze(0)))[0]  # (1, S, 4) -> (S, 4)
-
-        if verbose:
-            from rich.progress import Progress
-
-            progress = Progress()
-            task = progress.add_task("[green]Sampling...", total=P)
-            progress.start()
 
         i = 0
         while i < len(traversal):
@@ -259,8 +252,6 @@ class Sampler:
                     co_size += S
                     group.append(cand)
                     i += 1
-            if verbose:
-                progress.update(task, completed=i)
             if len(group) == 1:
                 flat_idx = self._local_idx + pid * S
             else:
@@ -288,17 +279,14 @@ class Sampler:
                     s = e
             else:
                 yield SampleGroup(_compute_patch(co, mask, idx), co, ids)
-        if verbose:
-            progress.stop()
 
     def samples(
-        self, p: Primitive, verbose: bool = False
+        self, p: Primitive
     ) -> Iterator[tuple[Float[Tensor, "S C"], Float[Tensor, "S 2"]]]:
         """Yield rasterized sample batches with their coordinates.
 
         Args:
             p: Primitive to sample.
-            verbose: If True, show a rich progress bar.
 
         Yields:
             Tuple of (RGBA tensor (S, 4), coordinates (S, 2)) per step,
@@ -312,7 +300,7 @@ class Sampler:
               step; a single patch exceeding the budget is chunked by
               its pixels.
         """
-        for group in self._groups(p, verbose=verbose):
+        for group in self._groups(p):
             yield group.sample, group.co
 
     def rasterize(
@@ -320,7 +308,6 @@ class Sampler:
         p: Primitive,
         max_batch: int | None = None,
         low_vram: bool | None = None,
-        verbose: bool = False,
     ) -> Float[Tensor, "B C H W"]:
         """Rasterize the primitive to a full (padded) image.
 
@@ -329,7 +316,6 @@ class Sampler:
             max_batch: Optional one-shot override of ``self.max_batch``,
                 restored afterwards.
             low_vram: Optional one-shot override of ``self.low_vram``.
-            verbose: If True, show a rich progress bar.
 
         Returns:
             RGBA tensor (B, C, H', W') covering the padded image, where
@@ -351,7 +337,7 @@ class Sampler:
         try:
             P, S, _ = self.co_patches.shape
             gen, ids = [], []
-            for group in self._groups(p, verbose=verbose):
+            for group in self._groups(p):
                 gen.append(group.sample.cpu() if lv else group.sample)
                 ids.append(group.patch_ids.cpu() if lv else group.patch_ids)
             # Restore native row-major patch order. ids is a permutation of
@@ -372,7 +358,6 @@ class Sampler:
         p: Primitive,
         max_batch: int | None = None,
         low_vram: bool | None = None,
-        verbose: bool = False,
     ) -> Splimage:
         """Rasterize the primitive and wrap the result in a Splimage.
 
@@ -380,14 +365,11 @@ class Sampler:
             p: Primitive to render.
             max_batch: Optional one-shot override of ``self.max_batch``.
             low_vram: Optional one-shot override of ``self.low_vram``.
-            verbose: If True, show a rich progress bar.
 
         Returns:
             Splimage of the rendered image.
         """
-        return Splimage(
-            self.rasterize(p, max_batch=max_batch, low_vram=low_vram, verbose=verbose)
-        )
+        return Splimage(self.rasterize(p, max_batch=max_batch, low_vram=low_vram))
 
     @classmethod
     def train_sampler(
@@ -405,7 +387,7 @@ class Sampler:
 
         Training renders must be deterministic, silent, and grad-friendly,
         so ``low_vram`` is forced off (keeps the autograd graph on one
-        device) and progress bars are disabled.
+        device).
 
         Args:
             H: Image height.

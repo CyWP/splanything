@@ -24,12 +24,12 @@ class PolygonPrimitive(Primitive):
     smooth regular polygon.
 
     Attributes:
-        centroids: Center positions (N, 2).
-        thetas: Rotation of the reference axis in radians (N,).
-        sigma: Falloff scale; inradius of the ``exp(-0.5)`` weight level set (N,).
-        color: Per-primitive color (N, 3).
-        alphas: Peak opacity, attained at the centroid (N,).
-        n_sides: Number of sides (and axes) of each polygon.
+        centroids: Center positions in normalized coordinates (B, N, 2).
+        thetas: Rotation of the reference axis in radians (B, N).
+        sigma: Falloff scale; inradius of the ``exp(-0.5)`` weight level set (B, N).
+        color: Per-primitive RGB color (B, N, 3).
+        alphas: Peak opacity, attained at the centroid (B, N).
+        n_sides: Number of sides (and axes) of each polygon (construction argument).
 
     Construction:
         PolygonPrimitive(size, n_sides=6, **kwargs): ``n_sides`` sets the polygon
@@ -91,7 +91,7 @@ class PolygonPrimitive(Primitive):
         """Circumradius of the ``exp(-0.5)`` weight level set of each polygon.
 
         Returns:
-            out: Circumradii (N,) = ``sigma / cos(pi / n_sides)``.
+            out: Circumradii (B, N) = ``sigma / cos(pi / n_sides)``.
         """
         return self.sigma / math.cos(math.pi / self._n_sides)
 
@@ -101,7 +101,7 @@ class PolygonPrimitive(Primitive):
 
         Returns:
             out: Tuple of (sigma * _sigma_cutoff, sigma * _sigma_cutoff),
-            each (N,); the polygon is isotropic so both entries match.
+            each (B, N); the polygon is isotropic so both entries match.
         """
         s = self.sigma * self._sigma_cutoff
         return (s, s)
@@ -111,7 +111,7 @@ class PolygonPrimitive(Primitive):
         """Approximate area of each primitive.
 
         Returns:
-            out: Tensor of shape (N,) with the area of the cutoff level
+            out: Tensor of shape (B, N) with the area of the cutoff level
             set: ``n_sides * (sigma * _sigma_cutoff)**2 * tan(pi / n_sides)``
             (regular polygon area from its inradius).
         """

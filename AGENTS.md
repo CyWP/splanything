@@ -1,17 +1,17 @@
-# AGENTS.md - splanything
+# AGENTS.md - splx
 
 NOTE: Use your skills as much as possible, they include a lot of information on how to program for such a project.
 
 ## Project Overview
 
-`splanything` is a PyPI library for reconstructing images using trainable geometric primitives. It fits mathematical primitives (e.g., cubic gradients, Gaussians) to a target image through gradient descent optimization.
+`splx` is a PyPI library for reconstructing images using trainable geometric primitives. It fits mathematical primitives (e.g., cubic gradients, Gaussians) to a target image through gradient descent optimization.
 
 ## Project Structure
 
 ```
-splanything/
+splx/
 ├── src/
-│   └── splanything/       # Main package
+│   └── splx/       # Main package
 │       ├── primitives/    # Geometric primitives for image reconstruction
 │       │   ├── base.py       # Base Primitive class
 │       │   ├── cubic_fan.py  # CubicFanPrimitive
@@ -105,14 +105,14 @@ splanything/
 - No factory functions or class registries
 - Users import classes directly and compose them explicitly:
   ```python
-  from splanything.primitives import CubicFanPrimitive
-  from splanything.rendering.rasterizers import WeightedRasterizer
-  from splanything.training import Trainer, OptimizerWrapper
-  from splanything.rendering import Sampler
-  from splanything.training.losses import L2Loss
-  from splanything.utils.img import ImgUtils, Splimage
+  from splx.primitives import CubicFanPrimitive
+  from splx.rendering.rasterizers import WeightedRasterizer
+  from splx.training import Trainer, OptimizerWrapper
+  from splx.rendering import Sampler
+  from splx.training.losses import L2Loss
+  from splx.utils.img import ImgUtils, Splimage
   ```
-- Top-level `splanything.__init__.py` exposes only the subpackages (`primitives`, `rendering`, `training`) plus `ImgUtils`; import classes from their subpackage modules
+- Top-level `splx.__init__.py` exposes only the subpackages (`primitives`, `rendering`, `training`) plus `ImgUtils`; import classes from their subpackage modules
 
 ### Images
 - `Splimage` (in `utils/img.py`) is the canonical image wrapper: BCHW torch tensor in [0, 1], lazy conversion to numpy/PIL/mask, cached and invalidated on mutation
@@ -133,7 +133,7 @@ splanything/
 ### Rendering
 - `Sampler` (in `rendering/sampler.py`) renders a primitive over a patch grid: `rasterize()` returns a BCHW tensor, `render()` returns a `Splimage`
 - Requires `H`, `W`, `patch_size` for rendering at a specified resolution
-- `Sampler.train_sampler(...)` is a factory classmethod building a sampler for training-time rendering (`low_vram` and `verbose` forced off)
+- `Sampler.train_sampler(...)` is a factory classmethod building a sampler for training-time rendering (`low_vram` forced off)
 
 ### Callbacks
 - Base `Callback` ABC: subclasses define `_stages` (class attribute) and implement `run(trainer, stage)`; `__call__` dispatches only when the stage is in `_stages`

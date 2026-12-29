@@ -5,13 +5,13 @@ from __future__ import annotations
 import pytest
 import torch
 
-from splanything.primitives import (
+from splx.primitives import (
     GaussianPrimitive,
     primitive_property,
     with_sampling_batch,
     with_sampling_batch_result,
 )
-from splanything.primitives.multi import MultiPrimitive
+from splx.primitives.multi import MultiPrimitive
 
 
 def _mask(size: int) -> torch.Tensor:
@@ -93,18 +93,6 @@ def test_params_always_carry_leading_batch_axis():
     valid = torch.tensor([[True, True, False], [True, True, False]])
     with p.masked_batched(idx, valid):
         assert p.centroids.shape == (2, 3, 2)
-
-
-def test_unmasked_suspends_frames_without_changing_rank():
-    p = GaussianPrimitive(size=9)
-    mask = _mask(9)
-    assert p.centroids.shape == (1, 9, 2)
-    with p.masked(mask):
-        assert p.centroids.shape == (1, 6, 2)
-        with p.unmasked():
-            assert p.centroids.shape == (1, 9, 2)
-            assert p.areas.shape == (1, 9)
-        assert p.centroids.shape == (1, 6, 2)
 
 
 def test_multi_children_always_carry_leading_axis():

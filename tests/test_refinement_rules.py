@@ -13,9 +13,9 @@ from __future__ import annotations
 import pytest
 import torch
 
-from splanything.primitives import RadialFreqPrimitive
-from splanything.training.refinement.base import FilterRule
-from splanything.training.refinement.rules import ThresholdFilter
+from splx.primitives import RadialFreqPrimitive
+from splx.training.refinement.base import FilterRule
+from splx.training.refinement.rules import ThresholdFilter
 
 
 class CountingFilter(FilterRule):
@@ -99,6 +99,7 @@ def test_unregister_resets_counter(device):
     assert rule.calls(prim) == 1
 
     rule.unregister(prim)
+    assert prim not in rule._calls
     assert rule.calls(prim) == 0
     prim.check_filter()
     assert rule.calls(prim) == 1  # lazy re-register on next __call__
@@ -112,15 +113,6 @@ def test_lazy_register_on_call(device):
     rule(torch.nn.Identity() if False else prim)
     assert prim in rule._calls
     assert rule.calls(prim) == 1
-
-
-def test_unregister_removes_primitive(device):
-    prim = RadialFreqPrimitive(size=10).to(device)
-    rule = CountingFilter(interval=1)
-    prim.add_filter_rule(rule)
-    assert prim in rule._calls
-    rule.unregister(prim)
-    assert prim not in rule._calls
 
 
 def test_base_rule_register_is_idempotent(device):

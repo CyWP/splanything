@@ -51,16 +51,21 @@ class GaussianSplitter(Splitter):
 
 
 class GaussianPrimitive(Primitive):
-    """2D anisotropic Gaussian primitive for image reconstruction.
+    """Anisotropic 2D Gaussian splat with a constant per-splat color.
+
+    Weight at coordinate ``co`` is ``alpha * exp(-dot1**2 / (2*sigma_1**2))
+    * exp(-dot2**2 / (2*sigma_2**2))``, where ``dot1``/``dot2`` are the
+    absolute projections of ``co - centroids`` onto the two rotated axes.
+    ``R`` rotates ``ref_axis`` by ``2 * pi * thetas``.
 
     Attributes:
-        thetas: Rotation of each Gaussian in [0, 1] turns (N,).
-        centroids: Center positions (N, 2).
-        sigma_1: Standard deviation along the first axis (N,).
-        sigma_2: Standard deviation along the second axis (N,).
-        color: Per-primitive color (N, 3).
-        alphas: Peak opacity (N,).
-        ref_axis: Fixed reference axis the rotation acts on (2,).
+        thetas: Rotation parameter; ``R`` uses angle ``2 * pi * thetas`` (B, N).
+        centroids: Center positions in normalized coordinates (B, N, 2).
+        sigma_1: Standard deviation along the first axis (B, N).
+        sigma_2: Standard deviation along the second axis (B, N).
+        color: Per-primitive RGB color (B, N, 3).
+        alphas: Peak opacity (B, N).
+        ref_axis: Fixed global reference axis (2,), rotated by ``thetas``.
     """
 
     _sigma_cutoff = 2.5
@@ -88,13 +93,13 @@ class GaussianPrimitive(Primitive):
         """Scale parameters used by refinement/splitting.
 
         Returns:
-            Tuple of (sigma_1, sigma_2), each (N,).
+            Tuple of (sigma_1, sigma_2), each (B, N).
         """
         return (self.sigma_1, self.sigma_2)
 
     @primitive_property(per_splat=True, cached=True)
     def R(self) -> Float[Tensor, "B N 2 2"]:
-        """Rotation matrices for all primitives, with leading batch axis."""
+        """2D rotation matrices ``R`` from ``2 * pi * thetas``, shape (B, N, 2, 2)."""
         thetas = self.thetas  # (B, N)
         angle = 2 * torch.pi * thetas
         cos, sin = torch.cos(angle), torch.sin(angle)
@@ -102,18 +107,16 @@ class GaussianPrimitive(Primitive):
 
     @primitive_property(per_splat=True, cached=True)
     def axes(self) -> tuple[Float[Tensor, "B N 2"], Float[Tensor, "B N 2"]]:
-        """Perpendicular gradient axes with leading batch axis."""
+        """Axes ``(ax_1, ax_2)`` from ``R @ ref_axis`` and its 90-degree rotation, each (B, N, 2)."""
         ax_1 = self.R @ self.ref_axis  # (*, N, 2)
         ax_2 = torch.stack([ax_1[..., 1], -ax_1[..., 0]], dim=-1)
         return ax_1, ax_2
 
     @primitive_property(per_splat=True, cached=True)
     def areas(self) -> Float[Tensor, "B N"]:
-        """Approximate area of each primitive.
+        """Area of the ``_sigma_cutoff``-sigma ellipse, shape (B, N).
 
-        Returns:
-            Tensor of shape (N,) with area values
-            sigma_1 * sigma_2 * _sigma_cutoff**2 * pi.
+        Equals ``sigma_1 * sigma_2 * _sigma_cutoff**2 * pi``.
         """
         return self.sigma_1 * self.sigma_2 * self._sigma_cutoff**2 * torch.pi
 

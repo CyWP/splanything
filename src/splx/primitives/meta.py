@@ -104,8 +104,9 @@ class MetaPrimitive(Primitive):
             (``primitive_trainable=False``) and only the meta transforms train.
 
     Notes:
-        - SampleOutput rows are laid out per meta splat: (Nc, N * Np, ...) with
-          N meta splats and Np child splats.
+        - SampleOutput rows are laid out per meta splat: (B, Nc, N * Np, ...)
+          with B batch rows, N meta splats and Np child splats. Coordinates
+          outside a meta splat's unit-square local frame are culled (weight 0).
         - ``forward`` returns zeros if len(self) == 0.
     """
 

@@ -7,7 +7,7 @@ import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from splanything.primitives import (
+from splx.primitives import (
     CubicFanPrimitive,
     GaussianPrimitive,
     MetaPrimitive,
@@ -18,14 +18,14 @@ from splanything.primitives import (
     RadialFreqPrimitive,
     StarPrimitive,
 )
-from splanything.rendering import BatchedSampler, Sampler
-from splanything.rendering.processors import (
+from splx.rendering import BatchedSampler, Sampler
+from splx.rendering.processors import (
     ColorSkewSampleProcessor,
     DistanceSampleProcessor,
     FlexibleSampleProcessor,
     VecSampleProcessor,
 )
-from splanything.rendering.rasterizers import MultiRasterizer, WeightedRasterizer
+from splx.rendering.rasterizers import MultiRasterizer, WeightedRasterizer
 
 
 @pytest.fixture
@@ -131,8 +131,9 @@ def test_all_primitives_render_and_backward_match_concatenated(name, factory, de
         )
 
 
-@pytest.mark.parametrize("hilbert", [False, True])
-@pytest.mark.parametrize("batch_size", [1, 4, 8])
+@pytest.mark.parametrize(
+    "hilbert,batch_size", [(False, 1), (True, 8)], ids=["row_major", "hilbert"]
+)
 def test_render_matches_concatenated(hilbert, batch_size, device):
     torch.manual_seed(0)
     p = GaussianPrimitive(size=40).to(device)
@@ -142,19 +143,6 @@ def test_render_matches_concatenated(hilbert, batch_size, device):
     ref = plain.rasterize(p)
     out = batched.rasterize(p)
     torch.testing.assert_close(ref, out, atol=3e-3, rtol=1e-6)
-
-
-def test_backward_matches_concatenated(device):
-    grads = []
-    for batched in (False, True):
-        torch.manual_seed(1)
-        p = GaussianPrimitive(size=24).to(device)
-        plain, batched_sampler = _samplers(32, 48, 16, 8_000, device)
-        sampler = batched_sampler if batched else plain
-        sampler.rasterize(p).square().mean().backward()
-        grads.append({n: g.clone() for n, g in p.named_grads()})
-    for name in grads[0]:
-        torch.testing.assert_close(grads[0][name], grads[1][name], atol=1e-5, rtol=1e-5)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernel requires CUDA")

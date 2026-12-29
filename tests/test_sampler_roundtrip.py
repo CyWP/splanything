@@ -11,12 +11,12 @@ from __future__ import annotations
 import pytest
 import torch
 
-from splanything.primitives import RadialFreqPrimitive
-from splanything.rendering import Sampler
-from splanything.rendering.rasterizers.weighted import WeightedRasterizer
-from splanything.training import OptimizerWrapper, Trainer
-from splanything.training.losses import L1Loss, L2Loss
-from splanything.utils.img import Splimage
+from splx.primitives import RadialFreqPrimitive
+from splx.rendering import Sampler
+from splx.rendering.rasterizers.weighted import WeightedRasterizer
+from splx.training import OptimizerWrapper, Trainer
+from splx.training.losses import L1Loss, L2Loss
+from splx.utils.img import Splimage
 
 
 @pytest.fixture
@@ -55,7 +55,7 @@ def test_train_sampler_rasterize_covers_full_canvas():
 
 def test_train_sampler_render_is_outside_autograd():
     """``render`` produces a Splimage without a grad graph regardless of
-    grad mode (low_vram/verbose semantics of the training factory)."""
+    grad mode (low_vram semantics of the training factory)."""
     sampler = Sampler.train_sampler(32, 32, patch_size=16, max_batch=10000)
     p = RadialFreqPrimitive(size=2).requires_grad_(True)
     with torch.no_grad():
@@ -125,7 +125,7 @@ def test_backward_across_masked_batches_survives_single_backward(device):
         optimizer=OptimizerWrapper(prim, torch.optim.AdamW, lr=0.01),
         losses={"L1": (loss, 1.0)},
         callbacks=[],
-        base_folder="/tmp/splanything_masked_backward",
+        base_folder="/tmp/splx_masked_backward",
     )
     trainer.epoch = 1
     try:
@@ -157,7 +157,7 @@ def test_trainer_backward_through_loss_owned_target(device):
         optimizer=OptimizerWrapper(prim, torch.optim.AdamW, lr=0.01),
         losses={"L1": (loss, 1.0), "L2": (L2Loss(tgt), 0.5)},
         callbacks=[],
-        base_folder="/tmp/splanything_loss_target",
+        base_folder="/tmp/splx_loss_target",
     )
     trainer.epoch = 1
     prim.requires_grad_(True)

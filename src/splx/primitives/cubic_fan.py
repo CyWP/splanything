@@ -54,24 +54,27 @@ class CubicFanSplitter(Splitter):
 class CubicFanPrimitive(Primitive):
     """Oriented two-color gradient fan.
 
-    Each instance is a gradient rotated by ``thetas`` around
-    ``centroids``: a coordinate takes ``color_1`` or ``color_2`` depending
-    on which of the two perpendicular axes it aligns with, with weight
-    falling off linearly along the dominant axis over its range, squared.
+    ``R`` rotates ``ref_axis`` by ``2 * pi * thetas`` to get two
+    perpendicular axes. A coordinate takes ``color_1`` or ``color_2``
+    depending on which axis has the larger absolute projection of
+    ``co - centroids``. Its weight is the square of the clamped product
+    of the linear radial falloff ``1 - |dot| / range`` and the squared
+    angular alignment ``(|dot| / ||delta||)**2``, using the dominant
+    axis's ``dot`` and ``range``.
 
     Attributes:
-        thetas: Rotation of each gradient in [0, 1] turns (N,).
-        centroids: Center positions (N, 2).
-        range_1: Extent along the first axis (N,).
-        range_2: Extent along the second axis (N,).
-        color_1: Color of the first axis half (N, 3).
-        color_2: Color of the second axis half (N, 3).
-        alphas: Opacity (N,).
-        ref_axis: Fixed reference axis the rotation acts on (2,).
+        thetas: Rotation parameter; ``R`` uses angle ``2 * pi * thetas`` (B, N).
+        centroids: Center positions in normalized coordinates (B, N, 2).
+        range_1: Falloff extent along the first axis (B, N).
+        range_2: Falloff extent along the second axis (B, N).
+        color_1: Color of the first axis half (B, N, 3).
+        color_2: Color of the second axis half (B, N, 3).
+        alphas: Opacity (B, N).
+        ref_axis: Fixed global reference axis (2,), rotated by ``thetas``.
     """
 
     @property
-    def default_params(self) -> Dict[str, ParamDef]:
+    def default_params(self) -> dict[str, ParamDef]:
         """Parameter definitions for this primitive."""
         return dict(
             thetas=ParamDef(True, True, None),
@@ -85,20 +88,20 @@ class CubicFanPrimitive(Primitive):
         )
 
     @property
-    def default_splitters(self) -> Dict[str, Splitter]:
+    def default_splitters(self) -> dict[str, Splitter]:
         """Default splitter: ``CubicFanSplitter`` for all parameters."""
         return CubicFanSplitter()
 
     @primitive_property(per_splat=True, cached=True)
     def axes(self) -> tuple[Float[Tensor, "B N 2"], Float[Tensor, "B N 2"]]:
-        """Perpendicular gradient axes with leading batch axis."""
+        """Axes ``(ax_1, ax_2)`` from ``R @ ref_axis`` and its 90-degree rotation, each (B, N, 2)."""
         ax_1 = self.R @ self.ref_axis  # (*, N, 2)
         ax_2 = torch.stack([ax_1[..., 1], -ax_1[..., 0]], dim=-1)
         return ax_1, ax_2
 
     @primitive_property(per_splat=True, cached=True)
     def R(self) -> Float[Tensor, "B N 2 2"]:
-        """Rotation matrices with leading batch axis."""
+        """2D rotation matrices ``R`` from ``2 * pi * thetas``, shape (B, N, 2, 2)."""
         thetas = self.thetas  # (B, N)
         angle = 2 * torch.pi * thetas
         cos, sin = torch.cos(angle), torch.sin(angle)
@@ -106,10 +109,10 @@ class CubicFanPrimitive(Primitive):
 
     @primitive_property(per_splat=True, cached=True)
     def areas(self) -> Float[Tensor, "B N"]:
-        """Approximate area of each primitive for normalization.
+        """Approximate area of each primitive for normalization, shape (B, N).
 
-        Returns:
-            Tensor of shape (N,) with area values (range_1 * range_2 * 2).
+        Equals ``max(range_1, range_2)**2 * 4`` (the bounding square of the
+        dominant-axis support).
         """
         return torch.maximum(self.range_1, self.range_2) ** 2 * 4
 
@@ -118,7 +121,7 @@ class CubicFanPrimitive(Primitive):
         """Scale parameters used by refinement/splitting.
 
         Returns:
-            Tuple of (range_1, range_2), each (N,).
+            Tuple of (range_1, range_2), each (B, N).
         """
         return (self.range_1, self.range_2)
 

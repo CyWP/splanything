@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from splanything.primitives import (
+from splx.primitives import (
     GaussianPrimitive,
     MultiPrimitive,
     ParamDef,

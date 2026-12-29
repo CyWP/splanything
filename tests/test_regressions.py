@@ -21,13 +21,13 @@ from __future__ import annotations
 import pytest
 import torch
 
-from splanything.primitives import GaussianPrimitive, RadialFreqPrimitive
-from splanything.primitives.initializers.flex import FlexibleInitializer
-from splanything.primitives.meta import MetaPrimitive
-from splanything.rendering.processors.flex import FlexibleSampleProcessor
-from splanything.rendering.processors.mapped import MappedSampleProcessor
-from splanything.rendering.sample_output import SampleOutput
-from splanything.utils.img import Splimage
+from splx.primitives import GaussianPrimitive, RadialFreqPrimitive
+from splx.primitives.initializers.flex import FlexibleInitializer
+from splx.primitives.meta import MetaPrimitive
+from splx.rendering.processors.flex import FlexibleSampleProcessor
+from splx.rendering.processors.mapped import MappedSampleProcessor
+from splx.rendering.sample_output import SampleOutput
+from splx.utils.img import Splimage
 
 
 @pytest.fixture
@@ -67,7 +67,7 @@ def test_gaussian_split_expands_and_halves_dominant_sigma(device):
 
 def test_meta_splitter_uses_1d_view(device):
     """MetaSplitter must see 1D per-splat params despite always-on B."""
-    from splanything.primitives import MetaPrimitive
+    from splx.primitives import MetaPrimitive
 
     torch.manual_seed(0)
     p = MetaPrimitive(GaussianPrimitive(size=4), size=6).to(device)

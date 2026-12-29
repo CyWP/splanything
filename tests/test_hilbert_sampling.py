@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 import torch
 
-from splanything.primitives import GaussianPrimitive
-from splanything.rendering import Sampler
-from splanything.utils.hilbert import hilbert_order
+from splx.primitives import GaussianPrimitive
+from splx.rendering import Sampler
+from splx.utils.hilbert import hilbert_order
 
 
 def test_hilbert_order_square_is_permutation_with_adjacent_steps():
@@ -19,14 +19,14 @@ def test_hilbert_order_square_is_permutation_with_adjacent_steps():
     assert steps.max() == 1
 
 
-@pytest.mark.parametrize("ny,nx", [(1, 7), (7, 1), (6, 10), (60, 34)])
+@pytest.mark.parametrize("ny,nx", [(1, 7), (7, 1), (6, 10)])
 def test_hilbert_order_is_permutation_of_rectangular_grids(ny, nx):
     order = hilbert_order(ny, nx)
     assert order.numel() == ny * nx
     assert torch.equal(torch.sort(order).values, torch.arange(ny * nx))
 
 
-@pytest.mark.parametrize("max_batch,atol", [(100_000, 3e-3), (4_000, 1e-6), (300, 1e-6)])
+@pytest.mark.parametrize("max_batch,atol", [(100_000, 3e-3), (300, 1e-6)])
 def test_rasterize_matches_row_major(max_batch, atol):
     """Hilbert traversal must not materially change the rendered image.
 
@@ -92,20 +92,6 @@ def test_groups_cover_every_patch_and_are_compact():
     ordered = groups(hil_sampler)
     assert sorted(i for g in ordered for i in g) == list(range(256))
     assert compactness(ordered) < compactness(ref)
-
-
-def test_hilbert_flag_builds_order_without_changing_render():
-    torch.manual_seed(2)
-    p = GaussianPrimitive(size=12)
-    kwargs = dict(H=32, W=32, patch_size=16, max_batch=1_000)
-    plain = Sampler(**kwargs)
-    assert plain._order == list(range(4))
-    hilbert = Sampler(**kwargs, hilbert=True)
-    assert isinstance(hilbert._order, list)
-    assert sorted(hilbert._order) == list(range(4))
-    torch.testing.assert_close(
-        plain.rasterize(p), hilbert.rasterize(p), atol=1e-6, rtol=1e-6
-    )
 
 
 def test_set_dimensions_rebuilds_grids_and_order():

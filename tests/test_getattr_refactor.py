@@ -7,14 +7,14 @@ import copy
 import pytest
 import torch
 
-from splanything.primitives import (
+from splx.primitives import (
     CubicFanPrimitive,
     GaussianPrimitive,
     MetaPrimitive,
     MultiPrimitive,
     primitive_property,
 )
-from splanything.rendering.rasterizers.weighted import WeightedRasterizer
+from splx.rendering.rasterizers.weighted import WeightedRasterizer
 
 
 def test_getattr_resolves_per_splat_params_and_falls_through_to_nn_module():

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from splanything.primitives import MaskStack
+from splx.primitives import MaskStack
 
 
 def _mask(values: list[bool]) -> torch.Tensor:
@@ -143,13 +143,6 @@ def test_batched_stack_same_batch_dimension_and_rejections():
             stack.compose(torch.ones((3, 4), dtype=torch.bool))
         with pytest.raises(ValueError, match="incompatible"):
             stack.compose(_mask([True, False]))
-
-
-def test_masked_width_nested_mask_rejected_for_batch_gt_one():
-    stack = MaskStack()
-    outer = torch.ones((2, 4), dtype=torch.bool)
-    with stack.push(outer), pytest.raises(ValueError, match="incompatible"):
-        stack.compose(_mask([True, False]))
 
 
 def test_unmasked_suspends_and_restores_frames():

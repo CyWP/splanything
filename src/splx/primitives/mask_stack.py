@@ -24,8 +24,10 @@ class MaskFrame:
         indices: Packed raw-parameter indices; padded lanes are ignored
             via ``valid``.
         valid: Which entries of ``indices`` are real.
-        batched: Whether this frame carries a leading batch dimension,
-            making gathered parameters ``(B, W, ...)`` instead of ``(W, ...)``.
+        batched: Whether this frame was created from a 2D mask/indices
+            (batched sampling) rather than a 1D frame; gathered parameters
+            always have a leading batch axis ``(B, W, ...)`` (``B = 1`` for
+            1D frames).
         raw_size: Raw per-splat first-dimension length at the first gather of
             this frame; extended if rows are appended inside the context.
         gather_cache: Gathered parameter tensors keyed by parameter name.

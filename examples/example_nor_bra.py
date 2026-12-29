@@ -14,44 +14,44 @@ from torch import Tensor
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
 
-from splanything.primitives import (
+from splx.primitives import (
     MultiPrimitive,
     ParamDef,
     RadialFreqPrimitive,
     StarPrimitive,
 )
-from splanything.primitives.initializers import Initializer, MappedInitializer
-from splanything.rendering import SampleOutput, Sampler
-from splanything.rendering.processors import (
+from splx.primitives.initializers import Initializer, MappedInitializer
+from splx.rendering import SampleOutput, Sampler
+from splx.rendering.processors import (
     ColorSkewSampleProcessor,
     DistanceSampleProcessor,
     FlexibleSampleProcessor,
     MultiSampleProcessor,
     VecSampleProcessor,
 )
-from splanything.rendering.rasterizers import (
+from splx.rendering.rasterizers import (
     MultiRasterizer,
     ProbabilisticRasterizer,
     WeightedRasterizer,
 )
-from splanything.training import OptimizerWrapper, Trainer
-from splanything.training.callbacks import (
+from splx.training import OptimizerWrapper, Trainer
+from splx.training.callbacks import (
     PreviewWindow,
     StatsPanel,
 )
-from splanything.training.losses import L2Loss
-from splanything.training.refinement.processors import MapCriterionProcessor
-from splanything.training.refinement.rules import (
+from splx.training.losses import L2Loss
+from splx.training.refinement.processors import MapCriterionProcessor
+from splx.training.refinement.rules import (
     GradSplit,
     MapSplit,
     PrimitiveCeiling,
     ThresholdFilter,
 )
-from splanything.training.regularizers import (
+from splx.training.regularizers import (
     AttributeProximity,
     AttributeRange,
 )
-from splanything.utils.img import ImgUtils, Splimage
+from splx.utils.img import ImgUtils, Splimage
 
 # Device and output folder: checkpoints, previews and the final render are
 # saved under base_folder / run_name.
@@ -306,7 +306,7 @@ def generate():
     )
 
     # Output
-    out = sampler.rasterize(prim, verbose=True)
+    out = sampler.rasterize(prim)
     img = ImgUtils.tensor2pil(out)
     img.save(run_folder / "output.png")
     print(f"Saved output to {run_folder}.")

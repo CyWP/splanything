@@ -190,14 +190,20 @@ class Primitive(nn.Module):
     """Base class for trainable geometric primitives.
 
     A primitive is an ``nn.Module`` holding per-splat parameters (one row per
-    splat instance, all sharing their first dimension) plus stable
-    (global) parameters. Sampling at coordinates (Nc, 2) produces
-    per-primitive values via ``sample_rgb``/``sample_weights``; ``forward``
-    wraps them into a ``SampleOutput`` and applies any sample processors.
+    splat instance, all sharing their first dimension) plus global (stable)
+    parameters. Sampling at coordinates ``(B, Nc, 2)`` produces per-primitive
+    values via ``_sample_rgb``/``_sample_weights``; ``forward`` wraps them into
+    a ``SampleOutput`` with a leading sampling-batch axis ``B`` and applies any
+    sample processors.
 
-    Per-splat parameter access is mask-aware: inside an active ``masked``
-    context, per-splat parameters return the masked slice (True=keep) and
-    ``len(self)`` reads the masked length.
+    Per-splat parameter access is mask-aware and always carries a leading
+    sampling axis: ``(1, N, ...)`` outside a mask, ``(1, W, ...)`` under a 1D
+    ``masked`` context, and ``(B, W, ...)`` under ``masked_batched``.
+    ``len(self)`` reads the (possibly masked) primitive count. All raw
+    ``__dict__``/``__getattr__``/descriptor handling lives on this class;
+    external callers use ``parameter(name, *, raw=...)``,
+    ``per_splat_parameters``, ``stable_parameters``, ``is_per_splat`` and
+    ``unbatched_attr``.
 
     Attributes:
         size (int): Number of splat instances (full, unmasked length).
@@ -211,6 +217,9 @@ class Primitive(nn.Module):
         ``Primitive.cat`` and ``append`` combine primitives.
 
     Notes:
+        - Derived per-splat attributes are declared with
+          ``@primitive_property(per_splat=..., cached=...)``; methods that
+          must read unmasked leaf parameters use ``@nomask``.
         - Refinement rules, regularizers and sample processors attach via
           ``add_filter_rule``/``add_split_rule``/``add_regularizer``/
           ``add_sample_processor``.

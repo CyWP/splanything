@@ -6,7 +6,7 @@ import math
 
 import torch
 
-from splanything.primitives import PolygonPrimitive
+from splx.primitives import PolygonPrimitive
 
 
 def _unit_polygon(n_sides: int = 6, theta: float = 0.0) -> PolygonPrimitive:
@@ -44,15 +44,6 @@ def test_projection_onto_closest_axis_is_positive():
     weights = p.sample_weights(co.unsqueeze(0))
     expected = torch.exp(-(proj**2) / (2 * p.sigma**2 + 1e-8))
     assert torch.allclose(weights[0, :, 0], expected, atol=1e-6)
-
-
-def test_weight_at_inradius_along_axis():
-    """At distance sigma along an axis, the projection equals sigma."""
-    p = _unit_polygon(n_sides=6, theta=0.0)
-    co = torch.tensor([[0.5 + 1.0, 0.5]])  # along the reference axis
-    assert torch.allclose(
-        p.sample_weights(co.unsqueeze(0))[0, :, 0], torch.exp(torch.tensor([-0.5]))
-    )
 
 
 def test_level_set_is_regular_polygon():

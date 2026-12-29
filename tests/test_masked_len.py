@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from splanything.primitives import (
+from splx.primitives import (
     CubicFanPrimitive,
     MultiPrimitive,
     RadialFreqPrimitive,
@@ -38,25 +38,15 @@ def _keep_odd(n: int, device) -> torch.Tensor:
 
 
 def test_len_adapts_to_single_primitive_mask(device):
+    """``len(p)`` stays aligned with per-splat parameter shapes and is restored on exit."""
     p = RadialFreqPrimitive(size=10).to(device)
     m = _keep_odd(10, device)
     with p.masked(m):
         assert len(p) == 5
-
-
-def test_len_consistent_with_per_splat_param_inside_mask(device):
-    p = RadialFreqPrimitive(size=10).to(device)
-    m = _keep_odd(10, device)
-    with p.masked(m):
-        assert len(p) == p.alphas.shape[1]
-        assert len(p) == p.centroids.shape[1]
-
-
-def test_len_restored_on_mask_exit(device):
-    p = RadialFreqPrimitive(size=10).to(device)
-    m = _keep_odd(10, device)
-    with p.masked(m):
-        assert len(p) == 5
+        assert len(p) == p.alphas.shape[1] == p.centroids.shape[1]
+    assert len(p) == 10
+    with p.masked(torch.zeros(10, dtype=torch.bool, device=device)):
+        assert len(p) == 0
     assert len(p) == 10
 
 
@@ -74,14 +64,6 @@ def test_len_adapts_under_nested_masks(device):
             assert len(p) == 2
         assert len(p) == 4
     assert len(p) == 10
-
-
-def test_len_adapts_under_all_false_mask(device):
-    p = RadialFreqPrimitive(size=4).to(device)
-    none = torch.zeros(4, dtype=torch.bool, device=device)
-    with p.masked(none):
-        assert len(p) == 0
-    assert len(p) == 4
 
 
 # --------------------------------------------------------------------------- #
@@ -167,7 +149,7 @@ def test_primitive_forward_under_mask(device):
     """``Primitive.forward`` early-returns zeros if ``len(self) == 0``.
     Under an all-False mask, ``len`` must read 0 so this fast path triggers
     instead of sampling an empty primitive."""
-    from splanything.rendering.rasterizers.weighted import WeightedRasterizer
+    from splx.rendering.rasterizers.weighted import WeightedRasterizer
 
     p = RadialFreqPrimitive(size=4).to(device)
     none = torch.zeros(4, dtype=torch.bool, device=device)
@@ -193,7 +175,7 @@ def test_check_filter_mask_is_full_length_under_outer_mask(device):
     tensors, so a masked-row mask would be unusable downstream."""
     p = RadialFreqPrimitive(size=8).to(device)
     outer = torch.tensor([1, 1, 1, 1, 0, 0, 0, 0], dtype=torch.bool, device=device)
-    from splanything.training.refinement.rules import ThresholdFilter
+    from splx.training.refinement.rules import ThresholdFilter
 
     p.add_filter_rule(ThresholdFilter(attr_name="alphas", threshold=10.0, interval=1))
     with p.masked(outer):

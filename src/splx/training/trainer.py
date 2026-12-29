@@ -226,7 +226,7 @@ class Trainer:
         self.logs_path = self.run_folder / "logs.json"
 
         self.logger = _logger
-        self._pkg_logger = logging.getLogger("splanything")
+        self._pkg_logger = logging.getLogger("splx")
         self._pkg_logger.setLevel(logging.INFO)
         self._log_handler = TrainerLogHandler(
             self,

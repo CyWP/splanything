@@ -15,9 +15,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import torch
 
-from splanything.utils.img import ImgUtils
+from splx.utils.img import ImgUtils
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 
@@ -83,24 +84,19 @@ def test_extract_image_patches_S_is_patch_size_squared():
 # --------------------------------------------------------------------------- #
 
 
-def test_roundtrip_divisible_size():
-    """assemble(extract(img)) must reproduce img when H,W divisible by ps."""
-    H, W, ps = 64, 96, 16
-    img = _toy_image(H, W, C=4)
-    patches = ImgUtils.extract_image_patches(img, patch_size=ps)  # (1, P, S, C)
-    recon = ImgUtils.assemble_patches(patches[0], H, W)  # (1, C, H, W)
-    assert recon.shape == img.shape
-    assert torch.equal(recon, img)
-
-
-def test_roundtrip_nondivisible_size_replicate():
-    """Non-divisible size: padded edge pixels are replicated then cropped."""
-    H, W, ps = 70, 90, 16  # not divisible -> pad bottom/right
+@pytest.mark.parametrize(
+    "H,W,padding_mode",
+    [(64, 96, "constant"), (70, 90, "replicate")],
+    ids=["divisible", "nondivisible_replicate"],
+)
+def test_roundtrip_extract_assemble(H, W, padding_mode):
+    """assemble(extract(img)) reproduces img for divisible and padded sizes."""
+    ps = 16
     img = _toy_image(H, W, C=4)
     patches = ImgUtils.extract_image_patches(
-        img, patch_size=ps, padding_mode="replicate"
-    )
-    recon = ImgUtils.assemble_patches(patches[0], H, W)
+        img, patch_size=ps, padding_mode=padding_mode
+    )  # (1, P, S, C)
+    recon = ImgUtils.assemble_patches(patches[0], H, W)  # (1, C, H, W)
     assert recon.shape == img.shape
     assert torch.equal(recon, img)
 

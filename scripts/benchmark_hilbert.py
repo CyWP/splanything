@@ -29,8 +29,8 @@ except ImportError:  # Windows
 # pool so timing stays comparable across machines.
 torch.set_num_threads(min(4, os.cpu_count() or 1))
 
-from splanything.primitives import CubicFanPrimitive, GaussianPrimitive, Primitive
-from splanything.rendering import Sampler
+from splx.primitives import CubicFanPrimitive, GaussianPrimitive, Primitive
+from splx.rendering import Sampler
 
 CAP_GB = 1.0
 H = W = 256

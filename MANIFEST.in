@@ -3,4 +3,4 @@ exclude MANIFEST.in
 recursive-exclude assets *
 recursive-exclude cubic_test *
 recursive-exclude .vscode *
-recursive-exclude src/splanything/**/__pycache__ *
+recursive-exclude src/splx/**/__pycache__ *

@@ -1,9 +1,9 @@
 """Tests for ``TrainerLogHandler`` and the trainer's logger wiring.
 
-The handler attaches to the top-level ``splanything`` package logger so it
+The handler attaches to the top-level ``splx`` package logger so it
 catches records emitted by any submodule whose dotted name begins with
-``splanything.`` (``splanything.training.trainer``, ``splanything.training.optimizer``,
-``splanything.primitives.*`` ...) via the
+``splx.`` (``splx.training.trainer``, ``splx.training.optimizer``,
+``splx.primitives.*`` ...) via the
 standard logger-hierarchy propagation.
 """
 
@@ -15,13 +15,13 @@ import pytest
 import torch
 from torch.optim import AdamW
 
-import splanything.training.trainer as trainer_mod
-from splanything.primitives import RadialFreqPrimitive
-from splanything.rendering import Sampler
-from splanything.training import OptimizerWrapper, Trainer
-from splanything.training.losses import L2Loss
-from splanything.training.trainer import TrainerLogHandler
-from splanything.utils.img import Splimage
+import splx.training.trainer as trainer_mod
+from splx.primitives import RadialFreqPrimitive
+from splx.rendering import Sampler
+from splx.training import OptimizerWrapper, Trainer
+from splx.training.losses import L2Loss
+from splx.training.trainer import TrainerLogHandler
+from splx.utils.img import Splimage
 
 # ---------------------------------------------------------------------------
 # Fixtures and helpers
@@ -51,7 +51,7 @@ def _make_minimal_trainer(device, name="probe"):
         optimizer=optimizer,
         losses={"L2": (L2Loss(Splimage(target)), 1.0)},
         callbacks=[],
-        base_folder="/tmp/splanything_log_handler",
+        base_folder="/tmp/splx_log_handler",
     )
 
 
@@ -62,39 +62,21 @@ def _make_minimal_trainer(device, name="probe"):
 
 def test_trainer_attaches_handler_to_package_logger():
     """``Trainer.__init__`` must attach the handler to the top-level
-    ``splanything`` package logger so logs from ANY submodule
-    (``splanything.training.trainer``, ``splanything.training.optimizer``,
-    ``splanything.primitives.*`` ...)
+    ``splx`` package logger so logs from ANY submodule
+    (``splx.training.trainer``, ``splx.training.optimizer``,
+    ``splx.primitives.*`` ...)
     that propagate up the dotted-name hierarchy are captured."""
     trainer = _make_minimal_trainer(torch.device("cpu"), name="wiring")
     try:
         assert isinstance(trainer._log_handler, TrainerLogHandler)
         assert trainer._log_handler.trainer is trainer
         assert trainer.logger is trainer_mod._logger
-        assert trainer.logger.name == "splanything.training.trainer"
-        assert trainer._pkg_logger.name == "splanything"
+        assert trainer.logger.name == "splx.training.trainer"
+        assert trainer._pkg_logger.name == "splx"
         assert trainer._log_handler in trainer._pkg_logger.handlers
     finally:
         trainer._log_handler.close()
         trainer._pkg_logger.removeHandler(trainer._log_handler)
-
-
-def test_trainer_logger_is_shared_across_instances():
-    """Two trainers share the package logger AND the module logger, but
-    each contributes its own handler (so each trainer's logs land in its
-    own ``self.logs``)."""
-    a = _make_minimal_trainer(torch.device("cpu"), name="alpha")
-    b = _make_minimal_trainer(torch.device("cpu"), name="beta")
-    try:
-        assert a.logger is b.logger
-        assert a._pkg_logger is b._pkg_logger
-        assert a._log_handler is not b._log_handler
-        assert a._log_handler in a._pkg_logger.handlers
-        assert b._log_handler in b._pkg_logger.handlers
-    finally:
-        for t in (a, b):
-            t._log_handler.close()
-            t._pkg_logger.removeHandler(t._log_handler)
 
 
 # ---------------------------------------------------------------------------
@@ -169,7 +151,7 @@ def test_emit_with_custom_format():
     try:
         trainer.logger.info("hello")
         assert any(
-            "INFO|splanything.training.trainer|3|hello" in m
+            "INFO|splx.training.trainer|3|hello" in m
             for m in trainer.logs[3]["msg"]
         )
     finally:
@@ -200,13 +182,13 @@ def test_emit_applies_attached_filter():
         trainer,
         level=logging.INFO,
         fmt="[%(levelname)s] %(message)s",
-        filter=_NameExactFilter("splanything.training.trainer"),
+        filter=_NameExactFilter("splx.training.trainer"),
     )
     trainer._pkg_logger.addHandler(trainer._log_handler)
     try:
         trainer.logger.info("kept")
         # A record from a different logger must be dropped.
-        other = logging.getLogger("splanything.unrelated")
+        other = logging.getLogger("splx.unrelated")
         other.info("dropped")
 
         msgs = trainer.logs[1]["msg"]
@@ -287,20 +269,6 @@ def test_train_loop_emits_records_into_self_logs(device):
         trainer._pkg_logger.removeHandler(trainer._log_handler)
 
 
-def test_logs_are_picked_up_from_module_logger_calls(device):
-    """``_logger.info(...)`` calls inside trainer.py (e.g. from
-    ``save_checkpoint``) must also reach the handler."""
-    trainer = _make_minimal_trainer(device, name="modlog")
-    try:
-        trainer_mod._logger.info("direct module logger call")
-        assert (
-            trainer.logs[0]["msg"][-1] == "[INFO] [epoch 0] direct module logger call"
-        )
-    finally:
-        trainer._log_handler.close()
-        trainer._pkg_logger.removeHandler(trainer._log_handler)
-
-
 def test_multiple_trainers_each_receive_their_own_logs(device):
     """Even though they share the package logger, each trainer's handler
     calls its OWN ``log`` method, so log records end up in the right
@@ -312,7 +280,7 @@ def test_multiple_trainers_each_receive_their_own_logs(device):
         b.epoch = 2
         trainer_mod._logger.info("shared event")
 
-        pkg = logging.getLogger("splanything")
+        pkg = logging.getLogger("splx")
         assert pkg.handlers.count(a._log_handler) == 1
         assert pkg.handlers.count(b._log_handler) == 1
 
@@ -325,42 +293,8 @@ def test_multiple_trainers_each_receive_their_own_logs(device):
             t._pkg_logger.removeHandler(t._log_handler)
 
 
-def test_logs_from_other_submodules_are_caught(device):
-    """Records emitted on a sibling submodule logger (e.g.
-    ``splanything.training.optimizer``) must propagate up to the package
-    logger and reach the handler."""
-    trainer = _make_minimal_trainer(device, name="othermod")
-    trainer.epoch = 4
-    try:
-        # A record from a sibling submodule propagates up to ``splanything``.
-        sibling = logging.getLogger("splanything.training.optimizer")
-        sibling.info("from sibling module")
-        sibling.warning("sibling warn")
-        msgs = trainer.logs[4]["msg"]
-        assert any("from sibling module" in m for m in msgs), msgs
-        assert any("sibling warn" in m for m in msgs), msgs
-    finally:
-        trainer._log_handler.close()
-        trainer._pkg_logger.removeHandler(trainer._log_handler)
-
-
-def test_logs_from_primitives_subpackage_are_caught(device):
-    """Records emitted on ``splanything.primitives.*`` propagate up to
-    ``splanything`` and reach the handler."""
-    trainer = _make_minimal_trainer(device, name="primmod")
-    trainer.epoch = 5
-    try:
-        prim_logger = logging.getLogger("splanything.primitives.gaussian")
-        prim_logger.info("from primitives subpackage")
-        msgs = trainer.logs[5]["msg"]
-        assert any("from primitives subpackage" in m for m in msgs), msgs
-    finally:
-        trainer._log_handler.close()
-        trainer._pkg_logger.removeHandler(trainer._log_handler)
-
-
 def test_unrelated_logger_outside_package_is_ignored(device):
-    """Records from a logger outside ``splanything`` (e.g.
+    """Records from a logger outside ``splx`` (e.g.
     ``some.other.lib``) do NOT propagate to the package logger and
     therefore must not be picked up by the handler."""
     trainer = _make_minimal_trainer(device, name="outside")

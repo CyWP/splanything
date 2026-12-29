@@ -71,7 +71,6 @@ class BatchedSampler(Sampler):
         p: Primitive,
         max_batch: int | None = None,
         low_vram: bool | None = None,
-        verbose: bool = False,
     ) -> Float[Tensor, "B C H W"]:
         """Rasterize with one masked forward per batch of patch groups."""
         if p.device != self.device:
