@@ -102,37 +102,21 @@ class MultiPrimitive(Primitive):
 
         Args:
             mask: Boolean keep-mask spanning all children, 1D or 2D.
-            indices: Precomputed packed indices spanning all children;
-                converted to child-local indices and passed on.
-            valid: Validity mask matching ``indices``.
+            indices: Unused; kept for the :class:`Primitive` interface.
+                Each child packs its own indices from its slice of ``mask``,
+                so arbitrary global index layouts (e.g. sorted packed rows)
+                partition correctly by raw value range.
+            valid: Unused; kept for the :class:`Primitive` interface.
 
         Yields:
             None.
         """
+        del indices, valid
         with ExitStack() as stack:
             si = 0
             for prim in self.primitives.values():
                 ei = si + len(prim)
-                # A child with an active frame ignores supplied indices in
-                # MaskStack.compose, so skip converting them here.
-                nested = prim.active
-                child_indices = (
-                    None
-                    if indices is None or nested
-                    else (indices[..., si:ei] - si).clamp(
-                        min=0, max=max(ei - si - 1, 0)
-                    )
-                )
-                child_valid = (
-                    None if valid is None or nested else valid[..., si:ei]
-                )
-                stack.enter_context(
-                    prim.masked(
-                        mask[..., si:ei],
-                        indices=child_indices,
-                        valid=child_valid,
-                    )
-                )
+                stack.enter_context(prim.masked(mask[..., si:ei]))
                 si = ei
             yield
 
@@ -144,7 +128,7 @@ class MultiPrimitive(Primitive):
     ):
         """Mask with one padded primitive subset per batch row."""
         mask = MaskStack.mask_from_indices(indices, valid, len(self))
-        with self.masked(mask, indices=indices, valid=valid):
+        with self.masked(mask):
             yield
 
     @contextmanager
