@@ -57,10 +57,10 @@ def test_masked_slices_per_primitive_in_concatenation_order(multi, device):
         [True, False, True, False, True, False, True, True], device=device
     )
     with multi.masked(mask):
-        assert radial.alphas.shape[0] == 3
-        assert cubic.alphas.shape[0] == 2
-    assert radial.alphas.shape[0] == 5
-    assert cubic.alphas.shape[0] == 3
+        assert radial.alphas.shape[1] == 3
+        assert cubic.alphas.shape[1] == 2
+    assert radial.alphas.shape[1] == 5
+    assert cubic.alphas.shape[1] == 3
 
 
 def test_masked_returns_correct_subsets(multi, device):
@@ -72,7 +72,7 @@ def test_masked_returns_correct_subsets(multi, device):
     )
     n_radial = len(radial)  # capture full length before masking
     with multi.masked(mask):
-        expected = full_alphas[mask[:n_radial]]
+        expected = full_alphas[:, mask[:n_radial]]
         assert torch.equal(radial.alphas, expected)
 
 
@@ -85,14 +85,14 @@ def test_masked_applies_to_all_batched_params(multi, device):
     with multi.masked(mask):
         r_keep = mask[:n_radial]
         c_keep = mask[n_radial:]
-        assert radial.alphas.shape[0] == int(r_keep.sum())
-        assert radial.centroids.shape[0] == int(r_keep.sum())
-        assert radial.color_1.shape[0] == int(r_keep.sum())
-        assert radial.color_2.shape[0] == int(r_keep.sum())
-        assert cubic.alphas.shape[0] == int(c_keep.sum())
-        assert cubic.centroids.shape[0] == int(c_keep.sum())
-        assert cubic.color_1.shape[0] == int(c_keep.sum())
-        assert cubic.color_2.shape[0] == int(c_keep.sum())
+        assert radial.alphas.shape[1] == int(r_keep.sum())
+        assert radial.centroids.shape[1] == int(r_keep.sum())
+        assert radial.color_1.shape[1] == int(r_keep.sum())
+        assert radial.color_2.shape[1] == int(r_keep.sum())
+        assert cubic.alphas.shape[1] == int(c_keep.sum())
+        assert cubic.centroids.shape[1] == int(c_keep.sum())
+        assert cubic.color_1.shape[1] == int(c_keep.sum())
+        assert cubic.color_2.shape[1] == int(c_keep.sum())
 
 
 def test_mask_state_restored_on_exit(multi, device):
@@ -103,8 +103,8 @@ def test_mask_state_restored_on_exit(multi, device):
     mask[1::2] = False
     with multi.masked(mask):
         pass
-    assert radial.alphas.shape[0] == 5
-    assert cubic.alphas.shape[0] == 3
+    assert radial.alphas.shape[1] == 5
+    assert cubic.alphas.shape[1] == 3
 
 
 def test_mask_state_restored_on_exception(multi, device):
@@ -114,9 +114,9 @@ def test_mask_state_restored_on_exception(multi, device):
     mask[:] = True
     mask[0] = False
     with pytest.raises(RuntimeError, match="boom"), multi.masked(mask):
-        assert radial.alphas.shape[0] == 4
+        assert radial.alphas.shape[1] == 4
         raise RuntimeError("boom")
-    assert radial.alphas.shape[0] == 5
+    assert radial.alphas.shape[1] == 5
 
 
 def test_outer_then_inner_multi_mask_compose(multi, device):
@@ -133,20 +133,20 @@ def test_outer_then_inner_multi_mask_compose(multi, device):
         [True, False, True, False, True, False, True, True], device=device
     )
     with multi.masked(outer):
-        assert radial.alphas.shape[0] == 3
-        assert cubic.alphas.shape[0] == 2
+        assert radial.alphas.shape[1] == 3
+        assert cubic.alphas.shape[1] == 2
         assert len(multi) == 5  # outer masked total
         # Inner mask of length 5 (the outer masked total), keeping 2 slots.
         inner = torch.tensor([True, False, True, False, False], device=device)
         with multi.masked(inner):
-            assert radial.alphas.shape[0] == 2
-            assert cubic.alphas.shape[0] == 0
+            assert radial.alphas.shape[1] == 2
+            assert cubic.alphas.shape[1] == 0
         # Inner exited; outer mask still active.
-        assert radial.alphas.shape[0] == 3
-        assert cubic.alphas.shape[0] == 2
+        assert radial.alphas.shape[1] == 3
+        assert cubic.alphas.shape[1] == 2
     # Outer exited; full tensors visible.
-    assert radial.alphas.shape[0] == 5
-    assert cubic.alphas.shape[0] == 3
+    assert radial.alphas.shape[1] == 5
+    assert cubic.alphas.shape[1] == 3
 
 
 def test_primitive_masked_directly_inside_multi_masked(multi, device):
@@ -155,12 +155,12 @@ def test_primitive_masked_directly_inside_multi_masked(multi, device):
     outer = torch.ones(len(multi), dtype=torch.bool, device=device)
     outer[1::2] = False  # radial indices 0,2,4 kept, cubic indices 0,2 kept
     with multi.masked(outer):
-        assert radial.alphas.shape[0] == 3
+        assert radial.alphas.shape[1] == 3
         inner = torch.tensor([True, False, True], device=device)
         with radial.masked(inner):
-            assert radial.alphas.shape[0] == 2
-        assert radial.alphas.shape[0] == 3
-    assert radial.alphas.shape[0] == 5
+            assert radial.alphas.shape[1] == 2
+        assert radial.alphas.shape[1] == 3
+    assert radial.alphas.shape[1] == 5
 
 
 def test_masked_preserves_grad_history(multi, device):
@@ -173,7 +173,7 @@ def test_masked_preserves_grad_history(multi, device):
         assert a.requires_grad
         a.sum().backward()
     # Gradients should be set only on kept rows in the unmasked param.
-    g = radial.alphas.grad
+    g = dict(radial.named_grads())["alphas"]
     assert g is not None
     expected = torch.zeros(5, device=device)
     expected[0::2] = 1.0
@@ -198,10 +198,10 @@ def test_masked_with_all_false_yields_zero_length(multi, device):
     cubic = multi["cubic"]
     none = torch.zeros(len(multi), dtype=torch.bool, device=device)
     with multi.masked(none):
-        assert radial.alphas.shape[0] == 0
-        assert cubic.alphas.shape[0] == 0
-    assert radial.alphas.shape[0] == 5
-    assert cubic.alphas.shape[0] == 3
+        assert radial.alphas.shape[1] == 0
+        assert cubic.alphas.shape[1] == 0
+    assert radial.alphas.shape[1] == 5
+    assert cubic.alphas.shape[1] == 3
 
 
 def test_masked_ignores_extra_length(multi, device):
@@ -218,7 +218,52 @@ def test_masked_ignores_extra_length(multi, device):
     over = torch.ones(len(multi) + 3, dtype=torch.bool, device=device)
     over[1::2] = False  # pattern: [T,F,T,F,T,F,T,F,T,F,T]
     with multi.masked(over):
-        assert radial.alphas.shape[0] == 3  # mask[:5]=[T,F,T,F,T]
-        assert cubic.alphas.shape[0] == 1  # mask[5:8]=[F,T,F]
-    assert radial.alphas.shape[0] == 5
-    assert cubic.alphas.shape[0] == 3
+        assert radial.alphas.shape[1] == 3  # mask[:5]=[T,F,T,F,T]
+        assert cubic.alphas.shape[1] == 1  # mask[5:8]=[F,T,F]
+    assert radial.alphas.shape[1] == 5
+    assert cubic.alphas.shape[1] == 3
+
+
+def test_nested_multi_mask_ignores_supplied_indices(multi, device):
+    """Supplied indices are ignored in nested contexts, matching MaskStack."""
+    radial = multi["radial"]
+    cubic = multi["cubic"]
+    outer = torch.tensor([True, False, True, False, True, False, True, True], device=device)
+    inner = torch.tensor([True, False, True, False, False], device=device)
+    bogus = torch.arange(3, device=device)
+    with multi.masked(outer):
+        with multi.masked(inner, indices=bogus):
+            assert radial.alphas.shape[1] == 2
+            assert cubic.alphas.shape[1] == 0
+        assert radial.alphas.shape[1] == 3
+        assert cubic.alphas.shape[1] == 2
+
+
+def test_unmasked_suspends_children(multi, device):
+    """``MultiPrimitive.unmasked`` suspends every child's mask frames."""
+    radial = multi["radial"]
+    cubic = multi["cubic"]
+    mask = torch.ones(len(multi), dtype=torch.bool, device=device)
+    mask[1::2] = False
+    with multi.masked(mask):
+        assert multi.active
+        assert radial.active and cubic.active
+        with multi.unmasked():
+            assert not multi.active
+            assert not radial.active and not cubic.active
+            assert radial.alphas.shape[1] == 5
+            assert cubic.alphas.shape[1] == 3
+        assert multi.active
+        assert radial.alphas.shape[1] == 3
+        assert cubic.alphas.shape[1] == 1
+    assert not multi.active
+
+
+def test_nomask_method_on_multi_sees_unmasked_children(multi, device):
+    """A @nomask method on MultiPrimitive reads full child parameters."""
+    expected = [g["params"].shape[0] for g in multi.param_groups()]
+    mask = torch.ones(len(multi), dtype=torch.bool, device=device)
+    mask[1::2] = False
+    with multi.masked(mask):
+        sizes = [g["params"].shape[0] for g in multi.param_groups()]
+    assert sizes == expected

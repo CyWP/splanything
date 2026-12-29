@@ -89,14 +89,14 @@ class AttributeProximity(Regularizer):
             primitives (after the optional ``weight_map`` sampling).
         """
         if self.mode == "RATIO":
-            first = getattr(primitive, self.attr_names[0])
-            second = getattr(primitive, self.attr_names[1])
+            first = self._attr(primitive, self.attr_names[0])
+            second = self._attr(primitive, self.attr_names[1])
             sqdev = (first - self.ratio * second) ** 2
             if sqdev.ndim > 1:
                 sqdev = sqdev.mean(dim=tuple(range(1, sqdev.ndim)))
             return sqdev
         vals = torch.cat(
-            [self._ensure_dim(getattr(primitive, name)) for name in self.attr_names],
+            [self._ensure_dim(self._attr(primitive, name)) for name in self.attr_names],
             dim=-1,
         )
         dist = (vals - vals.mean(dim=-1, keepdim=True)) ** 2

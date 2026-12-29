@@ -5,7 +5,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, cached_property
+from .base import ParamDef, Primitive, primitive_property
 from .splitters.base import Splitter
 
 
@@ -83,8 +83,8 @@ class GaussianPrimitive(Primitive):
         """Default splitter: ``GaussianSplitter`` for all parameters."""
         return GaussianSplitter()
 
-    @cached_property
-    def scales(self) -> tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
+    @primitive_property(batched=True, cached=True)
+    def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:
@@ -92,35 +92,23 @@ class GaussianPrimitive(Primitive):
         """
         return (self.sigma_1, self.sigma_2)
 
-    @cached_property
-    def R(self) -> Float[Tensor, "N 2 2"]:
-        """Rotation matrices for all primitives.
+    @primitive_property(batched=True, cached=True)
+    def R(self) -> Float[Tensor, "B N 2 2"]:
+        """Rotation matrices for all primitives, with leading batch axis."""
+        thetas = self.thetas  # (B, N)
+        angle = 2 * torch.pi * thetas
+        cos, sin = torch.cos(angle), torch.sin(angle)
+        return torch.stack([cos, -sin, sin, cos], dim=-1).view(*thetas.shape, 2, 2)
 
-        Returns:
-            Rotation matrices (N, 2, 2).
-        """
-        thetas = self.thetas
-        thetapipi = (2 * torch.pi * thetas).unsqueeze(1)
-        cos = torch.cos(thetapipi)
-        sin = torch.sin(thetapipi)
-        out = torch.stack([cos, -sin, sin, cos], dim=1).reshape(-1, 2, 2)
-        return out
-
-    @cached_property
-    def axes(self) -> tuple[Float[Tensor, "N 2"], Float[Tensor, "N 2"]]:
-        """Compute gradient axes from rotation matrices.
-
-        Returns:
-            Tuple of (ax_1, ax_2) where each is (N, 2) representing the
-            two perpendicular axes of each gradient. ax_2 is ax_1 rotated
-            90 degrees counterclockwise.
-        """
-        ax_1 = self.R @ self.ref_axis
-        ax_2 = torch.stack([ax_1[:, 1], -ax_1[:, 0]], dim=1)
+    @primitive_property(batched=True, cached=True)
+    def axes(self) -> tuple[Float[Tensor, "B N 2"], Float[Tensor, "B N 2"]]:
+        """Perpendicular gradient axes with leading batch axis."""
+        ax_1 = self.R @ self.ref_axis  # (*, N, 2)
+        ax_2 = torch.stack([ax_1[..., 1], -ax_1[..., 0]], dim=-1)
         return ax_1, ax_2
 
-    @cached_property
-    def areas(self) -> Float[Tensor, "N"]:
+    @primitive_property(batched=True, cached=True)
+    def areas(self) -> Float[Tensor, "B N"]:
         """Approximate area of each primitive.
 
         Returns:
@@ -137,53 +125,54 @@ class GaussianPrimitive(Primitive):
         H: Integer[Tensor, "P"],
         W: Integer[Tensor, "P"],
     ) -> Bool[Tensor, "P N"]:
-        sig = torch.maximum(self.sigma_1, self.sigma_2)
+        sig = torch.maximum(self.sigma_1[0], self.sigma_2[0])
         unit_patches = patch_sizes / torch.minimum(H, W)
-        dists = (centers[:, None, :] - self.centroids[None, :, :]).norm(dim=2)
+        dists = (centers[:, None, :] - self.centroids[0][None, :, :]).norm(dim=2)
         return dists - unit_patches[:, None] < self._sigma_cutoff * sig[None, :]
 
-    def sample_rgb(
+    def _sample_rgb(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc Np 3"]:
+    ) -> Float[Tensor, "B Nc Np 3"]:
         """Sample per-primitive colors at coordinates.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            RGB tensor (Nc, Np, 3): each primitive's constant color.
+            RGB tensor (B, Nc, Np, 3): each primitive's constant color.
         """
-        return self.color[None, :, :].expand(co.shape[0], -1, -1)
+        B, Nc, _ = co.shape
+        color = self.color  # (B, Np, 3)
+        return color[:, None, :, :].expand(B, Nc, -1, -1)
 
-    def sample_weights(
+    def _sample_weights(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc N"]:
+    ) -> Float[Tensor, "B Nc Np"]:
         """Sample per-primitive weights at coordinates.
 
         Anisotropic Gaussian falloff along the rotated axes, scaled by
         alpha.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            Weights tensor (Nc, Np).
+            Weights tensor (B, Nc, Np).
         """
-        centroids = self.centroids
+        centroids = self.centroids  # (B, Np, 2)
         sigma_1 = self.sigma_1
         sigma_2 = self.sigma_2
         alpha = self.alphas
         ax_1, ax_2 = self.axes
-        deltas = co[:, None, :] - centroids[None, :, :]
-        dot1 = (deltas * ax_1).sum(dim=-1).abs()
-        dot2 = (deltas * ax_2).sum(dim=-1).abs()
-        weights = (
-            torch.exp(-(dot1**2) / (2 * sigma_1**2 + 1e-8))
-            * torch.exp(-(dot2**2) / (2 * sigma_2**2 + 1e-8))
-            * alpha[None, :]
+        deltas = co[:, :, None, :] - centroids[:, None, :, :]  # (B, Nc, Np, 2)
+        dot1 = (deltas * ax_1[:, None, :, :]).sum(dim=-1).abs()
+        dot2 = (deltas * ax_2[:, None, :, :]).sum(dim=-1).abs()
+        return (
+            torch.exp(-(dot1**2) / (2 * sigma_1[:, None, :] ** 2 + 1e-8))
+            * torch.exp(-(dot2**2) / (2 * sigma_2[:, None, :] ** 2 + 1e-8))
+            * alpha[:, None, :]
         )
-        return weights

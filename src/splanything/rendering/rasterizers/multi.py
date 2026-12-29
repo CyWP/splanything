@@ -35,29 +35,36 @@ class MultiRasterizer(Rasterizer):
         self._weights = [w for _, w in rasterizers]
         self._normalize_weights = normalize_weights
 
-    def rasterize(self, sample: SampleOutput, **kwargs) -> Float[Tensor, "Nc 4"]:
+    def rasterize(self, sample: SampleOutput, **kwargs) -> Float[Tensor, "B Nc 4"]:
         """Blend sub-rasterizer outputs by their weights.
 
         Args:
-            sample: SampleOutput with rgb (Nc, Np, 3), weights (Nc, Np),
-                co (Nc, 2).
+            sample: SampleOutput with rgb (B, Nc, Np, 3),
+                weights (B, Nc, Np), co (B, Nc, 2).
 
         Returns:
-            RGBA tensor (Nc, 4) blended across sub-rasterizers.
+            RGBA tensor (B, Nc, 4) blended across sub-rasterizers.
         """
-        Nc = sample.co.shape[0]
-        out = torch.zeros((Nc, 4), device=sample.rgb.device, dtype=sample.rgb.dtype)
+        B, Nc = sample.co.shape[:2]
+        out = torch.zeros(
+            (B, Nc, 4), device=sample.rgb.device, dtype=sample.rgb.dtype
+        )
         if self._normalize_weights:
             cum_weights = torch.zeros(
-                (Nc, 1), device=sample.rgb.device, dtype=sample.rgb.dtype
+                (B, Nc, 1), device=sample.rgb.device, dtype=sample.rgb.dtype
             )
         for r, w in zip(self._rasterizers, self._weights):
             rasterized = r(sample)
             if isinstance(w, Splimage):
-                weight = w.mask_sample(sample.co)
+                weight = (
+                    w.mask_sample(sample.co.reshape(B * Nc, 2))
+                    .squeeze(0)
+                    .squeeze(-1)
+                    .view(B, Nc, 1)
+                )
             else:
                 weight = w
-            out += (weight * rasterized)[0]
+            out += weight * rasterized
             if self._normalize_weights:
                 cum_weights += weight
         if self._normalize_weights:

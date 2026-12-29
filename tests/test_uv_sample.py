@@ -167,11 +167,11 @@ def test_uv_sample_matches_primitive_centroid_location(device):
     img = _identity_map(H, W, device=device)
 
     # Force centroid 0 to pixel (3, 5) center, others to image corners.
-    new_centroids = prim.centroids.clone()
+    new_centroids = prim.centroids[0].clone()
     new_centroids[0, 0] = (3 + 0.5) / H  # y
     new_centroids[0, 1] = (5 + 0.5) / W  # x
     with torch.no_grad():
-        prim.centroids.copy_(new_centroids)
+        prim.centroids.copy_(new_centroids.unsqueeze(0))
 
-    sampled = ImgUtils.uv_sample(img, prim.centroids)
+    sampled = ImgUtils.uv_sample(img, prim.centroids[0])
     assert sampled[0, 0, 0].item() == pytest.approx(float(3 * W + 5))

@@ -6,7 +6,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, cached_property
+from .base import ParamDef, Primitive, primitive_property
 from .initializers.base import Initializer
 
 
@@ -73,8 +73,8 @@ class RadialFreqPrimitive(Primitive):
         """Default initializer: ``RadialFreqInitializer`` for all parameters."""
         return RadialFreqInitializer()
 
-    @cached_property
-    def scales(self) -> tuple[Float[Tensor, "N"], Float[Tensor, "N"]]:
+    @primitive_property(batched=True, cached=True)
+    def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:
@@ -83,8 +83,8 @@ class RadialFreqPrimitive(Primitive):
         s = self.sigma * self._sigma_cutoff
         return (s, s)
 
-    @cached_property
-    def areas(self) -> Float[Tensor, "N"]:
+    @primitive_property(batched=True, cached=True)
+    def areas(self) -> Float[Tensor, "B N"]:
         """Approximate area of each primitive.
 
         Returns:
@@ -93,8 +93,8 @@ class RadialFreqPrimitive(Primitive):
         """
         return (self.sigma * self._sigma_cutoff) ** 2 * math.pi
 
-    @cached_property
-    def orientations(self) -> Float[Tensor, "N 2"]:
+    @primitive_property(batched=True, cached=True)
+    def orientations(self) -> Float[Tensor, "B N 2"]:
         """Unit direction vectors along each primitive's ray phase offset.
 
         Returns:
@@ -113,36 +113,41 @@ class RadialFreqPrimitive(Primitive):
         W: Integer[Tensor, "P"],
     ) -> Bool[Tensor, "P N"]:
         unit_patches = patch_sizes / torch.minimum(H, W)
-        dists = (centers[:, None, :] - self.centroids[None, :, :]).norm(dim=2)
-        return dists - unit_patches[:, None] < self._sigma_cutoff * self.sigma[None, :]
+        dists = (centers[:, None, :] - self.centroids[0][None, :, :]).norm(dim=2)
+        return (
+            dists - unit_patches[:, None] < self._sigma_cutoff * self.sigma[0][None, :]
+        )
 
-    def sample_rgb(
+    def _sample_rgb(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc Np 3"]:
+    ) -> Float[Tensor, "B Nc Np 3"]:
         """Sample per-primitive colors at coordinates.
 
         Color interpolates between ``color_1`` and ``color_2`` with the
         ray phase of the coordinate relative to its centroid.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            RGB tensor (Nc, Np, 3).
+            RGB tensor (B, Nc, Np, 3).
         """
         centroids = self.centroids
-        deltas = co[:, None, :] - centroids[None, :, :]
+        color_1 = self.color_1
+        color_2 = self.color_2
+        thetas = self.thetas
+        deltas = co[:, :, None, :] - centroids[:, None, :, :]  # (B, Nc, Np, 2)
         angles = torch.atan2(deltas[..., 1], deltas[..., 0]) / torch.pi
-        phase = (self.thetas[None, :] + angles)[:, :, None] % 1.0
-        return self.color_1[None, :, :] * phase + self.color_2[None, :, :] * (1 - phase)
+        phase = (thetas[:, None, :] + angles)[..., None] % 1.0
+        return color_1[:, None, :, :] * phase + color_2[:, None, :, :] * (1 - phase)
 
-    def sample_weights(
+    def _sample_weights(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc N"]:
+    ) -> Float[Tensor, "B Nc Np"]:
         """Sample modulated weights at coordinates.
 
         Computes an isotropic Gaussian falloff on radial distance and
@@ -150,20 +155,21 @@ class RadialFreqPrimitive(Primitive):
         then scales by alpha.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            Weights tensor (Nc, N).
+            Weights tensor (B, Nc, Np).
         """
         centroids = self.centroids
         sigma = self.sigma
         alpha = self.alphas
         freq = self.freq
         floor = torch.sigmoid(self.floor)
-        deltas = co[:, None, :] - centroids[None, :, :]
+        thetas = self.thetas
+        deltas = co[:, :, None, :] - centroids[:, None, :, :]  # (B, Nc, Np, 2)
         dists = deltas.norm(dim=-1)
         angles = torch.atan2(deltas[..., 1], deltas[..., 0])
-        phase = (self.thetas)[None, :] + freq[None, :] * angles
-        modulation = (0.5 * torch.sin(phase) + 0.5) * (1 - floor) + floor
-        gauss = torch.exp(-(dists**2) / (2 * sigma**2 + 1e-8))
-        return gauss * modulation * alpha[None, :]
+        phase = thetas[:, None, :] + freq[:, None, :] * angles
+        modulation = (0.5 * torch.sin(phase) + 0.5) * (1 - floor[:, None, :]) + floor[:, None, :]
+        gauss = torch.exp(-(dists**2) / (2 * sigma[:, None, :] ** 2 + 1e-8))
+        return gauss * modulation * alpha[:, None, :]

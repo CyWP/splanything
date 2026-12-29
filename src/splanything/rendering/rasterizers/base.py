@@ -19,7 +19,7 @@ class Rasterizer(ABC):
 
     Notes:
         - Implement rasterize to define custom aggregation strategy.
-        - All rasterizers produce output in (Nc, 4) format: RGB + alpha.
+        - All rasterizers produce output in (B, Nc, 4) format: RGB + alpha.
         - Processor functions must both accept as an argument and return a SampleOutput instance.
     """
 
@@ -27,7 +27,7 @@ class Rasterizer(ABC):
         self,
         sample: SampleOutput,
         **kwargs,
-    ) -> Float[Tensor, "Nc 4"]:
+    ) -> Float[Tensor, "B Nc 4"]:
         """Aggregate sample data to RGBA via ``rasterize``.
 
         Args:
@@ -35,19 +35,19 @@ class Rasterizer(ABC):
             **kwargs: Forwarded to ``rasterize``.
 
         Returns:
-            RGBA tensor (Nc, 4).
+            RGBA tensor (B, Nc, 4).
         """
         return self.rasterize(sample, **kwargs)
 
     @abstractmethod
-    def rasterize(self, sample: SampleOutput, **kwargs) -> Float[Tensor, "Nc 4"]:
+    def rasterize(self, sample: SampleOutput, **kwargs) -> Float[Tensor, "B Nc 4"]:
         """Aggregate sample data to RGBA output.
 
         Args:
-            sample: SampleOutput with rgb (Nc, Np, 3), weights (Nc, Np),
-                co (Nc, 2).
+            sample: SampleOutput with rgb (B, Nc, Np, 3),
+                weights (B, Nc, Np), co (B, Nc, 2).
             **kwargs: Additional rasterizer-specific arguments.
 
         Returns:
-            RGBA tensor (Nc, 4) in [0, 1] range.
+            RGBA tensor (B, Nc, 4) in [0, 1] range.
         """

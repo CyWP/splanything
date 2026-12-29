@@ -69,7 +69,7 @@ class AttributeRange(Regularizer):
             ``forward`` reduces it to a scalar by averaging across
             primitives (after the optional ``weight_map`` sampling).
         """
-        val = getattr(primitive, self.attr_name)
+        val = self._attr(primitive, self.attr_name)
         loss = val.new_zeros(val.shape[:1])
         if self.min is not None:
             overshoot = torch.where(val < self.min, (val - self.min) ** 2, 0)

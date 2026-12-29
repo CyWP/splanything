@@ -55,11 +55,17 @@ class MappedSampleProcessor(SampleProcessor):
         Returns:
             Transformed SampleOutput.
         """
-        sampled = (
-            self._map.mask_sample(getattr(primitive, self._coords_attr))
-            .squeeze(-1)
-            .squeeze(0)
-        )  # (1, Np, 1) -> (Np,)
+        coords = getattr(primitive, self._coords_attr)
+        if coords.ndim == 3:
+            B, Np, _ = coords.shape
+            sampled = (
+                self._map.mask_sample(coords.reshape(B * Np, 2))
+                .squeeze(0)
+                .squeeze(-1)
+                .view(B, Np)
+            )
+        else:
+            sampled = self._map.mask_sample(coords).squeeze(0).squeeze(-1)
         return self.process_map(self._processor(sample, primitive), primitive, sampled)
 
     def process_map(
@@ -80,6 +86,11 @@ class MappedSampleProcessor(SampleProcessor):
         """
         if self._proc_fn is not None:
             return self._proc_fn(sample, primitive, sampled_vals)
+        scale = (
+            sampled_vals
+            if sampled_vals.ndim == 1
+            else sampled_vals[:, None, :]
+        )
         return SampleOutput(
-            rgb=sample.rgb, weights=sample.weights * sampled_vals[None, :], co=sample.co
+            rgb=sample.rgb, weights=sample.weights * scale, co=sample.co
         )

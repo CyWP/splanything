@@ -222,15 +222,8 @@ class Sampler:
             mask: Bool[Tensor, N],
             idx: Integer[Tensor, "Nidx"] | None = None,
         ):
-            nonlocal p
-            nonlocal rasterizer
-            if idx is not None:
-                p._pending_mask_indices = idx
-            try:
-                with p.masked(mask):
-                    return rasterizer(p(batch))
-            finally:
-                p._pending_mask_indices = None
+            with p.masked(mask, indices=idx):
+                return rasterizer(p(batch.unsqueeze(0)))[0]  # (1, S, 4) -> (S, 4)
 
         if verbose:
             from rich.progress import Progress

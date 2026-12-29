@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
 from jaxtyping import Bool, Float
@@ -10,6 +10,37 @@ from torch import Tensor
 
 if TYPE_CHECKING:
     from ...primitives.base import Primitive
+
+
+class _UnbatchedPrimitive:
+    """1D per-splat view of a ``Primitive`` for splitters.
+
+    Splitters always operate on the full primitive set with 1D parameters,
+    so ``Splitter.__call__`` passes this proxy to ``split_vals`` instead of
+    leaking the leading sampling axis into every splitter implementation.
+    """
+
+    def __init__(self, primitive: Primitive):
+        object.__setattr__(self, "_primitive", primitive)
+
+    def __getattr__(self, name: str) -> Any:
+        prim = object.__getattribute__(self, "_primitive")
+        value = getattr(prim, name)
+        inst_dict = object.__getattribute__(prim, "__dict__")
+        per_splat = name in inst_dict.get("_batched_params", ()) or bool(
+            getattr(getattr(type(prim), name, None), "batched", False)
+        )
+        if not per_splat:
+            return value
+
+        def _unbatch(v):
+            if isinstance(v, Tensor) and v.ndim > 0 and v.shape[0] == 1:
+                return v[0]
+            if isinstance(v, (tuple, list)):
+                return type(v)(_unbatch(x) for x in v)
+            return v
+
+        return _unbatch(value)
 
 
 class Splitter:
@@ -79,7 +110,7 @@ class Splitter:
         """
         with primitive.masked(split_mask):
             split_vals_1, split_vals_2 = self.split_vals(
-                name, primitive, param[split_mask]
+                name, _UnbatchedPrimitive(primitive), param[split_mask]
             )
         p = param.clone()
         p[split_mask] = split_vals_1

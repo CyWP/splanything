@@ -10,7 +10,14 @@ from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
 from ..rendering.sample_output import SampleOutput
-from .base import ParamDef, Primitive, SampleProcessor, cached_property, nomask
+from .base import (
+    ParamDef,
+    Primitive,
+    SampleProcessor,
+    nomask,
+    primitive_property,
+    with_batched_params,
+)
 from .splitters.base import Splitter
 
 if TYPE_CHECKING:
@@ -180,9 +187,9 @@ class MetaPrimitive(Primitive):
         """Meta splitter applied to every parameter."""
         return MetaSplitter()
 
-    @cached_property
-    def transforms(self) -> Float[Tensor, "N 2 2"]:
-        """Per-splat affine transform matrices (N, 2, 2): rotation x scale."""
+    @primitive_property(batched=True, cached=True)
+    def transforms(self) -> Float[Tensor, "B N 2 2"]:
+        """Per-splat affine transform matrices: rotation x scale."""
         c = torch.cos(self.thetas)
         s = torch.sin(self.thetas)
         if not self._modify_rotation:
@@ -198,40 +205,40 @@ class MetaPrimitive(Primitive):
             dim=-2,
         )
 
-    @cached_property
-    def transforms_components(self) -> tuple[Float[Tensor, N]]:
-        """The four transform matrix entries per splat as separate (N,) tensors."""
+    @primitive_property(batched=True, cached=True)
+    def transforms_components(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"], Float[Tensor, "B N"], Float[Tensor, "B N"]]:
+        """The four transform matrix entries per splat as separate tensors."""
         t = self.transforms
-        return (t[:, 0, 0], t[:, 0, 1], t[:, 1, 0], t[:, 1, 1])
+        return (t[..., 0, 0], t[..., 0, 1], t[..., 1, 0], t[..., 1, 1])
 
-    @cached_property
-    def transforms_determinants(self) -> Float[Tensor, N]:
-        """Determinant of each transform matrix (N,)."""
+    @primitive_property(batched=True, cached=True)
+    def transforms_determinants(self) -> Float[Tensor, "B N"]:
+        """Determinant of each transform matrix."""
         a, b, c, d = self.transforms_components
         return a * d - b * c
 
-    @cached_property
-    def transforms_determinants_inverse(self) -> Float[Tensor, N]:
-        """Reciprocal of each transform determinant (N,)."""
+    @primitive_property(batched=True, cached=True)
+    def transforms_determinants_inverse(self) -> Float[Tensor, "B N"]:
+        """Reciprocal of each transform determinant."""
         return 1 / self.transforms_determinants
 
-    @cached_property
-    def transforms_inverse(self) -> Float[Tensor, "N 2 2"]:
-        """Inverse transform matrices (N, 2, 2), mapping world coordinates to each splat's local frame."""
+    @primitive_property(batched=True, cached=True)
+    def transforms_inverse(self) -> Float[Tensor, "B N 2 2"]:
+        """Inverse transform matrices mapping world coordinates to local frames."""
         a, b, c, d = self.transforms_components
-        r1 = torch.stack([d, -b], dim=1)
-        r2 = torch.stack([-c, a], dim=1)
-        return self.transforms_determinants_inverse[:, None, None] * torch.stack(
-            [r1, r2], dim=1
+        r1 = torch.stack([d, -b], dim=-1)
+        r2 = torch.stack([-c, a], dim=-1)
+        return self.transforms_determinants_inverse[..., None, None] * torch.stack(
+            [r1, r2], dim=-2
         )
 
-    @cached_property
-    def areas(self) -> Float[Tensor, N]:
-        """Approximate splat areas (N,): ``scales_1 * scales_2``."""
+    @primitive_property(batched=True, cached=True)
+    def areas(self) -> Float[Tensor, "B N"]:
+        """Approximate splat areas: ``scales_1 * scales_2``."""
         return self.scales_1 * self.scales_2
 
-    @cached_property
-    def scales(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
+    @primitive_property(batched=True, cached=True)
+    def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Pair ``(scales_1, scales_2)`` of per-splat scales."""
         return (self.scales_1, self.scales_2)
 
@@ -267,11 +274,11 @@ class MetaPrimitive(Primitive):
             dim=1,
         )  # (P,4,2)
         patch = centers[:, None, :] + offsets  # (P,4,2)
-        rel = patch[:, None, :, :] - self.centroids[None, :, None, :]  # (P,N,4,2)
+        rel = patch[:, None, :, :] - self.centroids[0][None, :, None, :]
         local = (
             torch.einsum(
                 "nij,pnkj->pnki",
-                self.transforms_inverse,
+                self.transforms_inverse[0],
                 rel,
             )
             + 0.5
@@ -311,27 +318,41 @@ class MetaPrimitive(Primitive):
             overlap &= (pmax >= smin) & (smax >= pmin)
         return overlap
 
-    def sample_rgb(
+    def _meta_param(
         self,
-        co: Float[Tensor, "Nc 2"],
-        meta_idx: Integer[Tensor, Nc] | None = None,
+        param: Tensor,
+        meta_idx: Integer[Tensor, "M"],
+        meta_row: Integer[Tensor, "M"] | None,
+    ) -> Tensor:
+        """Index a meta-splat parameter by flat coordinate row."""
+        if meta_row is None:
+            return param[meta_idx]
+        return param[meta_row, meta_idx]
+
+    @with_batched_params
+    def _sample_child_rgb(
+        self,
+        co: Float[Tensor, "M 2"],
+        meta_idx: Integer[Tensor, "M"] | None = None,
+        meta_row: Integer[Tensor, "M"] | None = None,
         **kwargs,
-    ) -> Float[Tensor, "Nc Np 3"]:
+    ) -> Float[Tensor, "M Npi 3"]:
         """Sample child RGB in local frames, with color rotation/scale applied.
 
         Args:
-            co: Local-frame coordinates (Nc, 2).
-            meta_idx: Meta splat index per coordinate row (Nc,). Required
-                when ``modify_color`` is set.
+            co: Local-frame coordinates (M, 2).
+            meta_idx: Meta splat index per coordinate row. Required when
+                ``modify_color`` is set.
+            meta_row: Batch row per coordinate row; None for a single row.
 
         Returns:
-            out: RGB values (Nc, Np, 3).
+            out: RGB values (M, Npi, 3).
         """
-        rgb = self.primitive.sample_rgb(co, **kwargs)  # (M, Npi, 3)
+        rgb = self.primitive.sample_rgb(co.unsqueeze(0), **kwargs)[0]  # (M, Npi, 3)
         if not self._modify_color or meta_idx is None:
             return rgb
-        theta = self.color_thetas[meta_idx]  # (M,)
-        scale = self.color_scales[meta_idx]  # (M,)
+        theta = self._meta_param(self.color_thetas, meta_idx, meta_row)
+        scale = self._meta_param(self.color_scales, meta_idx, meta_row)
         rgb_centered = rgb - 0.5  # (M, Npi, 3)
         c = torch.cos(theta)[:, None, None]  # (M, 1, 1)
         s = torch.sin(theta)[:, None, None]  # (M, 1, 1)
@@ -352,81 +373,104 @@ class MetaPrimitive(Primitive):
         rgb_out = rgb_rot * scale[:, None, None] + 0.5
         return rgb_out
 
-    def sample_weights(
+    @with_batched_params
+    def _sample_child_weights(
         self,
-        co: Float[Tensor, "Nc 2"],
-        meta_idx: Integer[Tensor, Nc] | None = None,
+        co: Float[Tensor, "M 2"],
+        meta_idx: Integer[Tensor, "M"] | None = None,
+        meta_row: Integer[Tensor, "M"] | None = None,
         **kwargs,
-    ) -> Float[Tensor, "Nc Np"]:
+    ) -> Float[Tensor, "M Npi"]:
         """Sample child weights in local frames, modulated by ``alphas``.
 
         Args:
-            co: Local-frame coordinates (Nc, 2).
-            meta_idx: Meta splat index per coordinate row (Nc,). Required
-                when ``modify_alphas`` is set.
+            co: Local-frame coordinates (M, 2).
+            meta_idx: Meta splat index per coordinate row. Required when
+                ``modify_alphas`` is set.
+            meta_row: Batch row per coordinate row; None for a single row.
 
         Returns:
-            out: Weights (Nc, Np).
+            out: Weights (M, Npi).
         """
-        weights = self.primitive.sample_weights(co, **kwargs)  # (M, Npi)
+        weights = self.primitive.sample_weights(co.unsqueeze(0), **kwargs)[0]
         if not self._modify_alphas or meta_idx is None:
             return weights
-        return weights * self.alphas[meta_idx][:, None]  # (M, Npi)
+        alpha = self._meta_param(self.alphas, meta_idx, meta_row)
+        return weights * alpha[:, None]  # (M, Npi)
 
-    def forward(self, co: Float[Tensor, "Nc 2"]) -> SampleOutput:
+    def forward(self, co: Float[Tensor, "B Nc 2"]) -> SampleOutput:
         """Sample the child primitive under every meta splat's transform.
 
         Coordinates are transformed into each meta splat's local frame via
         ``transforms_inverse`` and the child is sampled there.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            out: SampleOutput with rgb (Nc, N * Np, 3) and weights
-            (Nc, N * Np), laid out per meta splat.
+            out: SampleOutput with rgb (B, Nc, N * Np, 3) and weights
+            (B, Nc, N * Np), laid out per meta splat.
 
         Notes:
             - Returns zeros if len(self) == 0.
             - Coordinates outside a meta splat's local frame contribute
               zero (weight 0) and skip child sampling.
         """
+        B, Nc, _ = co.shape
         if len(self) == 0:
             return SampleOutput(
-                rgb=torch.zeros((co.shape[0], 3), device=self.device, dtype=co.dtype),
-                weights=torch.zeros(
-                    (co.shape[0], 1), device=self.device, dtype=co.dtype
-                ),
+                rgb=torch.zeros((B, Nc, 1, 3), device=self.device, dtype=co.dtype),
+                weights=torch.zeros((B, Nc, 1), device=self.device, dtype=co.dtype),
                 co=co,
             )
         co_t = self._co_transform(co)
         with self.cache_properties():
-            Nc = co.shape[0]
             N = len(self)
             Np = len(self.primitive)
+            centroids = self.centroids
+            transforms = self.transforms_inverse
             coords = (
                 torch.einsum(
-                    "nij,cnj->cni",
-                    self.transforms_inverse,
-                    co_t[:, None, :] - self.centroids[None],
+                    "bnij,bcnj->bcni",
+                    transforms,
+                    co_t[:, :, None, :] - centroids[:, None, :, :],
                 )
                 + 0.5
+            )  # (B, Nc, N, 2)
+            inside = ((coords >= 0) & (coords <= 1)).all(dim=-1)  # (B, Nc, N)
+            valid = object.__getattribute__(self, "_mask_stack").valid
+            if valid is not None:
+                v = valid[:, None, :] if valid.ndim == 2 else valid[None, None, :]
+                inside = inside & v  # (B, Nc, N)
+            flat_coords = coords.reshape(B * Nc * N, 2)
+            inside_flat = inside.reshape(B * Nc * N)
+            rows = (
+                torch.arange(B, device=co.device)
+                .view(B, 1, 1)
+                .expand(B, Nc, N)
+                .reshape(B * Nc * N)
             )
-            flat_coords = coords.reshape(Nc * N, 2)  # (Nc*N, 2)
-            inside = ((flat_coords >= 0) & (flat_coords <= 1)).all(dim=-1)  # (Nc*N,)
-            meta_idx = torch.arange(N, device=co.device).repeat(Nc)  # (Nc*N,)
-            rgb_flat = torch.zeros((Nc * N, Np, 3), device=co.device, dtype=co.dtype)
-            w_flat = torch.zeros((Nc * N, Np), device=co.device, dtype=co.dtype)
-            if inside.any():
-                rgb_flat[inside] = self.sample_rgb(
-                    flat_coords[inside], meta_idx=meta_idx[inside]
+            meta_idx = torch.arange(N, device=co.device).repeat(B * Nc)
+            rgb_flat = torch.zeros(
+                (B * Nc * N, Np, 3), device=co.device, dtype=co.dtype
+            )
+            w_flat = torch.zeros((B * Nc * N, Np), device=co.device, dtype=co.dtype)
+            if inside_flat.any():
+                kw = dict(
+                    meta_idx=meta_idx[inside_flat],
+                    meta_row=rows[inside_flat],
                 )
-                w_flat[inside] = self.sample_weights(
-                    flat_coords[inside], meta_idx=meta_idx[inside]
+                rgb_flat[inside_flat] = self._sample_child_rgb(
+                    flat_coords[inside_flat], **kw
                 )
-            rgb = rgb_flat.view(Nc, N * Np, 3)
-            weights = w_flat.view(Nc, N * Np)
-            sample = SampleOutput(rgb=rgb, weights=weights, co=co)
+                w_flat[inside_flat] = self._sample_child_weights(
+                    flat_coords[inside_flat], **kw
+                )
+            sample = SampleOutput(
+                rgb=rgb_flat.view(B, Nc, N * Np, 3),
+                weights=w_flat.view(B, Nc, N * Np),
+                co=co,
+            )
             for proc in self._sample_processors:
                 sample = proc(sample, self)
             return sample

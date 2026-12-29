@@ -10,7 +10,7 @@ from jaxtyping import Float
 from torch import Tensor
 
 from ..sample_output import SampleOutput
-from .base import SampleProcessor
+from .base import SampleProcessor, centroid_diffs
 
 if TYPE_CHECKING:
     from ...primitives.base import Primitive
@@ -28,7 +28,7 @@ class VecSampleProcessor(SampleProcessor):
     def __init__(
         self,
         processor: SampleProcessor,
-        proc_fn: Callable[[SampleOutput, Primitive, Float[Tensor, "Nc Np"], Float[Tensor, "Nc Np"]], SampleOutput] | None = None,
+        proc_fn: Callable[[SampleOutput, Primitive, Float[Tensor, "B Nc Np"], Float[Tensor, "B Nc Np"]], SampleOutput] | None = None,
         ref_coords: Float[Tensor, "Nc 2"] | None = None,
     ):
         """Initialize the processor.
@@ -59,10 +59,7 @@ class VecSampleProcessor(SampleProcessor):
         Returns:
             Transformed SampleOutput.
         """
-        if self._ref_coords is None:
-            diff = primitive.centroids[None, :, :] - sample.co[:, None, :]
-        else:
-            diff = primitive.centroids[None, :, :] - self._ref_coords[:, None, :]
+        diff = centroid_diffs(primitive, sample, self._ref_coords)
         dx = diff[..., 0]
         dy = diff[..., 1]
         return self.process_vec(self._processor(sample, primitive), primitive, dx, dy)
@@ -71,26 +68,26 @@ class VecSampleProcessor(SampleProcessor):
         self,
         sample: SampleOutput,
         primitive: Primitive,
-        dx: Float[Tensor, "Nc Np"],
-        dy: Float[Tensor, "Nc Np"],
+        dx: Float[Tensor, "B Nc Np"],
+        dy: Float[Tensor, "B Nc Np"],
     ) -> SampleOutput:
         """Modulate weights with precomputed dx/dy components.
 
         Args:
             sample: SampleOutput to transform.
             primitive: Primitive the sample was generated from.
-            dx: Per-primitive x-distance components (Nc, Np).
-            dy: Per-primitive y-distance components (Nc, Np).
+            dx: Per-primitive x-distance components.
+            dy: Per-primitive y-distance components.
 
         Returns:
             Transformed SampleOutput; by default weights are scaled by
-            exp(-min_c(dx^2 + dy^2)) per primitive, broadcast (1, Np).
+            exp(-min_c(dx^2 + dy^2)) per primitive and batch row.
         """
         if self._proc_fn is not None:
             return self._proc_fn(sample, primitive, dx, dy)
         dists = dx**2 + dy**2
         return SampleOutput(
             rgb=sample.rgb,
-            weights=torch.exp(-dists.min(dim=0).values)[None, :] * sample.weights,
+            weights=torch.exp(-dists.min(dim=1).values)[:, None, :] * sample.weights,
             co=sample.co,
         )

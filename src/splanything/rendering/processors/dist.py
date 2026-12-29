@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+import torch
 from jaxtyping import Float
 from torch import Tensor
 
 from ..sample_output import SampleOutput
-from .base import SampleProcessor
+from .base import SampleProcessor, centroid_diffs
 
 if TYPE_CHECKING:
     from ...primitives.base import Primitive
@@ -26,7 +27,7 @@ class DistanceSampleProcessor(SampleProcessor):
     def __init__(
         self,
         processor: SampleProcessor,
-        proc_fn: Callable[[SampleOutput, Primitive, Float[Tensor, "Nc Np"]], SampleOutput] | None = None,
+        proc_fn: Callable[[SampleOutput, Primitive, Float[Tensor, "B Nc Np"]], SampleOutput] | None = None,
         ref_coords: Float[Tensor, "Nc 2"] | None = None,
     ):
         """Initialize the processor.
@@ -57,14 +58,7 @@ class DistanceSampleProcessor(SampleProcessor):
         Returns:
             Transformed SampleOutput.
         """
-        if self._ref_coords is None:
-            dists = (
-                (primitive.centroids[None, :, :] - sample.co[:, None, :]) ** 2
-            ).sum(dim=-1)
-        else:
-            dists = (
-                (primitive.centroids[None, :, :] - self._ref_coords[:, None, :]) ** 2
-            ).sum(dim=-1)
+        dists = centroid_diffs(primitive, sample, self._ref_coords).square().sum(dim=-1)
         return self.process_distances(
             self._processor(sample, primitive), primitive, dists
         )
@@ -73,23 +67,23 @@ class DistanceSampleProcessor(SampleProcessor):
         self,
         sample: SampleOutput,
         primitive: Primitive,
-        distances: Float[Tensor, "Nc Np"],
+        distances: Float[Tensor, "B Nc Np"],
     ) -> SampleOutput:
         """Modulate weights with precomputed squared distances.
 
         Args:
             sample: SampleOutput to transform.
             primitive: Primitive the sample was generated from.
-            distances: Squared centroid-to-coordinate distances (Nc, Np).
+            distances: Squared centroid-to-coordinate distances (B, Nc, Np).
 
         Returns:
             Transformed SampleOutput; by default weights are scaled by
-            exp(-min_c(distances)) per primitive, broadcast (1, Np).
+            exp(-min_c(distances)) per primitive and batch row.
         """
         if self._proc_fn is not None:
             return self._proc_fn(sample, primitive, distances)
         return SampleOutput(
             rgb=sample.rgb,
-            weights=torch.exp(-distances.min(dim=0))[None, :] * sample.weights,
+            weights=torch.exp(-distances.min(dim=1).values)[:, None, :] * sample.weights,
             co=sample.co,
         )

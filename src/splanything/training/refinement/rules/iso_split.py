@@ -38,7 +38,7 @@ class IsoSplit(SplitRule):
         Returns:
             Scale ratios (N,) = ``scales[0] / (scales[1] + 1e-8)``.
         """
-        scale_1, scale_2 = primitive.scales
+        scale_1, scale_2 = (s[0] for s in primitive.scales)
         return scale_1 / (scale_2 + 1e-8)
 
     def judge(self, criterion: Float[Tensor, "N"]) -> Bool[Tensor, "N"]:

@@ -32,52 +32,43 @@ class ProbabilisticRasterizer(Rasterizer):
         self.top_k = top_k
         self._alpha_as_dropout = alpha_as_dropout
 
-    def rasterize(self, sample: SampleOutput, **kwargs) -> Float[Tensor, "Nc 4"]:
+    def rasterize(self, sample: SampleOutput, **kwargs) -> Float[Tensor, "B Nc 4"]:
         """Aggregate via Monte Carlo sampling of primitives per coordinate.
 
         Args:
-            sample: SampleOutput with rgb (Nc, Np, 3), weights (Nc, Np).
+            sample: SampleOutput with rgb (B, Nc, Np, 3), weights (B, Nc, Np).
 
         Returns:
-            RGBA tensor (Nc, 4): mean of sampled RGBs per coordinate,
+            RGBA tensor (B, Nc, 4): mean of sampled RGBs per coordinate,
             alpha = clamped weight sum.
 
         Notes:
             - Coordinates with zero total weight keep RGB 0.
             - Sampling probabilities are the normalized (clamped) weights.
         """
-        w = sample.weights.clamp(min=0)
-        Nc, Np = w.shape
+        B, Nc, Np = sample.weights.shape
+        w = sample.weights.reshape(B * Nc, Np).clamp(min=0)
+        rgb_all = sample.rgb.reshape(B * Nc, Np, 3)
         valid = w.sum(dim=1) > 0
         rgb = torch.zeros(
-            Nc,
+            B * Nc,
             3,
             device=sample.rgb.device,
             dtype=sample.rgb.dtype,
         )
         if valid.any():
             w_valid = w[valid]
-            # Convert weights into sampling probabilities
-            probs = w_valid / w_valid.sum(
-                dim=1,
-                keepdim=True,
-            ).clamp_min(1e-8)
+            probs = w_valid / w_valid.sum(dim=1, keepdim=True).clamp_min(1e-8)
             k = min(self.top_k, Np)
-            # Sample primitives according to their weights
-            selected = torch.multinomial(
-                probs,
-                k,
-                replacement=True,
-            )  # (Nv, k)
-            # Gather sampled colors
+            selected = torch.multinomial(probs, k, replacement=True)  # (Nv, k)
             rgb_selected = torch.gather(
-                sample.rgb[valid],
+                rgb_all[valid],
                 1,
                 selected[..., None].expand(-1, -1, 3),
             )  # (Nv, k, 3)
-            # Monte Carlo estimate of expected color
             rgb[valid] = rgb_selected.mean(dim=1).clamp(0, 1)
         alpha = w.sum(dim=1).clamp(0, 1)
         if self._alpha_as_dropout:
             alpha = (alpha >= torch.rand_like(alpha)).to(alpha.dtype)
-        return torch.cat([rgb, alpha[:, None]], dim=1)
+        out = torch.cat([rgb, alpha[:, None]], dim=1)  # (B*Nc, 4)
+        return out.view(B, Nc, 4)
