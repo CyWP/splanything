@@ -424,7 +424,7 @@ class Primitive(nn.Module):
     @property
     def active(self) -> bool:
         """Whether an implicit mask context is active on this primitive."""
-        return object.__getattribute__(self, "_mask_stack").active
+        return self._mask_stack.active
 
     @contextmanager
     def cache_properties(self):
@@ -462,7 +462,7 @@ class Primitive(nn.Module):
         """
         s = math.sqrt(factor)
         for name in self._scalable_params:
-            self.__getattr__(name).mul_(s)
+            self._raw_param(name).mul_(s)
 
     @nomask
     @torch.no_grad()
@@ -558,13 +558,37 @@ class Primitive(nn.Module):
                 self._scalable_params.discard(name)
             self._param_defs[name] = new_def
 
+    def _raw_param(self, name: str) -> Tensor:
+        """Fetch the unmasked registered parameter or buffer ``name``.
+
+        Bypasses :meth:`__getattr__` so internal consumers (optimizer param
+        groups, filter/split, gradients) receive leaf ``nn.Parameter`` /
+        buffer tensors rather than mask-gathered views.
+
+        Args:
+            name: Name of a registered parameter or buffer.
+
+        Returns:
+            The raw registered tensor.
+
+        Raises:
+            AttributeError: If ``name`` is not registered.
+        """
+        params = self._parameters
+        buffers = self._buffers
+        if name in params:
+            return params[name]
+        if name in buffers:
+            return buffers[name]
+        raise AttributeError(
+            f"{type(self).__name__!s} has no parameter or buffer {name!r}"
+        )
+
     def _batched_param(self, name: str) -> Any:
         """Fetch a batched parameter, applying the active mask if any.
 
-        Looks up ``name`` in ``_parameters`` / ``_buffers`` (where nn.Module
-        stores registered params/buffers) and delegates gathering/caching to
-        ``_mask_stack``. Used by both ``__getattribute__`` and ``__len__`` so
-        length and access agree.
+        Delegates gathering/caching to ``_mask_stack``. Used by both
+        ``__getattr__`` and ``__len__`` so length and access agree.
 
         Args:
             name: Name of a registered batched parameter.
@@ -576,25 +600,28 @@ class Primitive(nn.Module):
             AttributeError: If ``name`` is not a registered batched
                 parameter.
         """
-        params = object.__getattribute__(self, "_parameters")
-        buffers = object.__getattribute__(self, "_buffers")
-        if name in params:
-            p = params[name]
-        elif name in buffers:
-            p = buffers[name]
-        else:
-            raise AttributeError(
-                f"{type(self).__name__!s} has no batched parameter {name!r}"
-            )
-        return object.__getattribute__(self, "_mask_stack").gather(name, p)
+        return self._mask_stack.gather(name, self._raw_param(name))
 
-    def __getattribute__(self, name: str) -> Any:
-        batched = object.__getattribute__(self, "__dict__").get(
-            "_batched_params", set()
-        )
-        if name in batched:
-            return object.__getattribute__(self, "_batched_param")(name)
-        return object.__getattribute__(self, name)
+    def _dict_get(self, key: str, default: Any = None) -> Any:
+        """Alias for ``self.__dict__.get`` for raw instance-state lookups.
+
+        Centralises the check used by ``__getattr__`` and ``__len__``;
+        ``__dict__`` is a normal descriptor on the class, so this does not
+        recurse through ``__getattr__``.
+        """
+        return self.__dict__.get(key, default)
+
+    def __getattr__(self, name: str) -> Any:
+        """Resolve batched parameters through the active mask stack.
+
+        Registered parameters and buffers live in ``_parameters`` /
+        ``_buffers``, not ``__dict__``, so normal attribute lookup falls
+        through here for them; ``nn.Module.__getattr__`` resolves anything
+        else.
+        """
+        if name in self._dict_get("_batched_params", ()):
+            return self._batched_param(name)
+        return super().__getattr__(name)
 
     def copy(self) -> Primitive:
         """Create a copy of this primitive.
@@ -720,24 +747,21 @@ class Primitive(nn.Module):
         callers that mix ``len(self)`` with batched-parameter accesses see
         consistent shapes.
         """
-        batched = object.__getattribute__(self, "__dict__").get(
-            "_batched_params", set()
-        )
+        batched = self._dict_get("_batched_params", set())
         if len(batched) == 0:
             return 0
-        stack = object.__getattribute__(self, "_mask_stack")
-        count = stack.primitive_count
+        count = self._mask_stack.primitive_count
         if count is not None:
             return count
         name = next(iter(batched))
-        return object.__getattribute__(self, "_batched_param")(name).shape[1]
+        return self._batched_param(name).shape[1]
 
     @nomask
     def _validate_batched_sizes(self):
         """Ensure all batched parameters have the same first-dimension size."""
         sizes = set()
         for name in self._batched_params:
-            param = self.__getattr__(name)
+            param = self._raw_param(name)
             sizes.add(param.shape[0])
         if len(sizes) > 1:
             raise ValueError(
@@ -922,7 +946,7 @@ class Primitive(nn.Module):
             with self.cache_properties():
                 rgb = self._sample_rgb(co_t)
                 weights = self._sample_weights(co_t)
-            valid = object.__getattribute__(self, "_mask_stack").valid
+            valid = self._mask_stack.valid
             if valid is not None:
                 # Padded primitive lanes share raw indices; zero their weights
                 # so gather backward does not accumulate their gradients.
@@ -1001,7 +1025,11 @@ class Primitive(nn.Module):
         Returns:
             ItemsView of (name, param) for batched parameters.
         """
-        return {name: self.__getattr__(name) for name in self._batched_params}.items()
+        # Raw nn.Module lookup: optimizer/filter/split need the leaf
+        # parameters/buffers, not the gathered views returned by __getattr__.
+        return {
+            name: self._raw_param(name) for name in self._batched_params
+        }.items()
 
     def stable_parameters(self) -> ItemsView[str, Float[Tensor, "N ..."]]:
         """Get non-batched (stable) parameters.
@@ -1009,7 +1037,9 @@ class Primitive(nn.Module):
         Returns:
             ItemsView of (name, param) for stable parameters.
         """
-        return {name: self.__getattr__(name) for name in self._stable_params}.items()
+        return {
+            name: self._raw_param(name) for name in self._stable_params
+        }.items()
 
     def named_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
         """Get named gradients.
@@ -1037,10 +1067,10 @@ class Primitive(nn.Module):
         """
         grads = {}
         for name in self._batched_params:
-            param = self.__getattr__(name)
+            param = self._raw_param(name)
             if param.grad is not None:
                 grad = param.grad
-                idx = object.__getattribute__(self, "_mask_stack").indices
+                idx = self._mask_stack.indices
                 if idx is not None:
                     grad = grad.index_select(0, idx.reshape(-1))
                 grads[name] = grad

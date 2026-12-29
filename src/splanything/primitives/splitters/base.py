@@ -24,10 +24,9 @@ class _UnbatchedPrimitive:
         object.__setattr__(self, "_primitive", primitive)
 
     def __getattr__(self, name: str) -> Any:
-        prim = object.__getattribute__(self, "_primitive")
+        prim = self._primitive
         value = getattr(prim, name)
-        inst_dict = object.__getattribute__(prim, "__dict__")
-        per_splat = name in inst_dict.get("_batched_params", ()) or bool(
+        per_splat = name in prim._dict_get("_batched_params", ()) or bool(
             getattr(getattr(type(prim), name, None), "batched", False)
         )
         if not per_splat:

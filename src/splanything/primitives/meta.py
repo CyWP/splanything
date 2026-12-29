@@ -438,7 +438,7 @@ class MetaPrimitive(Primitive):
                 + 0.5
             )  # (B, Nc, N, 2)
             inside = ((coords >= 0) & (coords <= 1)).all(dim=-1)  # (B, Nc, N)
-            valid = object.__getattribute__(self, "_mask_stack").valid
+            valid = self._mask_stack.valid
             if valid is not None:
                 v = valid[:, None, :] if valid.ndim == 2 else valid[None, None, :]
                 inside = inside & v  # (B, Nc, N)

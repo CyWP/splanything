@@ -1,7 +1,7 @@
 """Tests for ``len(primitive)`` under an active ``masked`` context.
 
 ``Primitive.__len__`` reads a batched parameter through the same
-``_batched_param`` path used by ``__getattribute__``, so it honours an
+``_batched_param`` path used by ``__getattr__``, so it honours an
 active ``masked`` context. ``len(self)`` therefore returns the masked
 length inside a ``masked`` block, consistent with batched-parameter
 accesses (``self.alphas`` etc.), and any ``cached_property`` deriving a

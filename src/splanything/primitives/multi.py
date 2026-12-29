@@ -223,9 +223,6 @@ class MultiPrimitive(Primitive):
         for prim in self.primitives.values():
             prim._property_cache.clear()
 
-    def __getattribute__(self, name):
-        return object.__getattribute__(self, name)
-
     def __len__(self) -> int:
         """Number of primitives in this object."""
         return sum([len(prim) for prim in self.primitives.values()])
