@@ -56,16 +56,22 @@ class MultiSampleProcessor(SampleProcessor):
         """
         rgb = torch.zeros_like(sample.rgb)
         weights = torch.zeros_like(sample.weights)
+        B, Nc = sample.co.shape[:2]
         if self._normalize_weights:
             cum_weights = torch.zeros(
-                (sample.rgb.shape[0], 1),
+                (B, Nc, 1),
                 device=sample.rgb.device,
                 dtype=sample.rgb.dtype,
             )
         for proc, w in zip(self._processors, self._weights):
             processed = proc(sample, primitive)
             if isinstance(w, Splimage):
-                weight = w.mask_sample(sample.co).squeeze(0)
+                weight = (
+                    w.mask_sample(sample.co.reshape(B * Nc, 2))
+                    .squeeze(0)
+                    .squeeze(-1)
+                    .view(B, Nc, 1)
+                )
             else:
                 weight = torch.tensor(
                     w, device=sample.rgb.device, dtype=sample.rgb.dtype

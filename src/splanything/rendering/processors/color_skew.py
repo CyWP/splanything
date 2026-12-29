@@ -72,16 +72,16 @@ class ColorSkewSampleProcessor(SampleProcessor):
         Returns:
             Transformed SampleOutput with proximity-scaled weights.
         """
-        diff = sample.rgb[..., None, :] - self._target_colors  # (Nc, Np, Nt, 3)
-        dist_sq = diff.square().sum(dim=-1)  # (Nc, Np, Nt)
-        dist_sq = _REDUCTION_FN[self._reduction](dist_sq)  # (Nc, Np)
+        diff = sample.rgb[..., None, :] - self._target_colors  # (B, Nc, Np, Nt, 3)
+        dist_sq = diff.square().sum(dim=-1)  # (B, Nc, Np, Nt)
+        dist_sq = _REDUCTION_FN[self._reduction](dist_sq)  # (B, Nc, Np)
 
-        scale = torch.exp(-dist_sq / self._sigma)  # (Nc, Np)
+        scale = torch.exp(-dist_sq / self._sigma)  # (B, Nc, Np)
 
-        w_orig_sum = sample.weights.sum(dim=1, keepdim=True)
+        w_orig_sum = sample.weights.sum(dim=2, keepdim=True)
         new_weights = sample.weights * scale
         if self._rescale:
-            w_new_sum = new_weights.sum(dim=1, keepdim=True).clamp(min=1e-8)
+            w_new_sum = new_weights.sum(dim=2, keepdim=True).clamp(min=1e-8)
             new_weights = new_weights * (w_orig_sum / w_new_sum)
 
         return SampleOutput(rgb=sample.rgb, weights=new_weights, co=sample.co)

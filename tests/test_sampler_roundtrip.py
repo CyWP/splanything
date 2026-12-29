@@ -82,9 +82,9 @@ def test_samples_masks_are_never_mutated_in_place():
     orig_masked = p.masked
 
     @contextlib.contextmanager
-    def tracked_masked(mask):
+    def tracked_masked(mask, *, indices=None, valid=None):
         recorded.append((mask, mask._version))
-        with orig_masked(mask):
+        with orig_masked(mask, indices=indices, valid=valid):
             yield
 
     p.masked = tracked_masked

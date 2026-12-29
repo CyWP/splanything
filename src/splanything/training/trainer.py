@@ -130,6 +130,25 @@ class TrainerLogHandler(logging.Handler):
         super().close()
 
 
+def _reindex_split(split, keep):
+    """Re-index split masks into post-filter row space.
+
+    Both arguments are boolean tensors (single primitive) or dicts of
+    them keyed by child name (``MultiPrimitive``). Split judgements are
+    computed pre-filter; filtering removes rows, so a split mask must be
+    re-indexed by its child's keep mask wherever that child was filtered.
+    """
+    if isinstance(split, Tensor):
+        return split if not isinstance(keep, Tensor) else split[keep]
+    if isinstance(keep, Tensor):
+        return split
+    composed = {}
+    for name, s in split.items():
+        k = keep.get(name)
+        composed[name] = s if k is None else _reindex_split(s, k)
+    return composed
+
+
 class Trainer:
     """Training orchestrator for primitive-based image reconstruction.
 
@@ -397,9 +416,9 @@ class Trainer:
             if keep is not None:
                 p.filter(keep)
                 self.optimizer.filter(p.param_groups(), keep)
-                if split is not None:
-                    split = split[keep]
             if split is not None:
+                if keep is not None:
+                    split = _reindex_split(split, keep)
                 p.split(split)
                 self.optimizer.split(p.param_groups(), split)
 

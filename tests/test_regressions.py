@@ -45,8 +45,8 @@ def test_gaussian_split_expands_and_halves_dominant_sigma(device):
     dominant sigma of every split instance (both children)."""
     torch.manual_seed(0)
     p = GaussianPrimitive(size=4).to(device)
-    s1, s2 = p.sigma_1.detach().clone(), p.sigma_2.detach().clone()
-    c = p.centroids.detach().clone()
+    s1, s2 = p.sigma_1[0].detach().clone(), p.sigma_2[0].detach().clone()
+    c = p.centroids[0].detach().clone()
     dom1 = s1 > s2
     idx = torch.tensor([True, False, True, False], device=device)
     p.split(idx)
@@ -57,10 +57,31 @@ def test_gaussian_split_expands_and_halves_dominant_sigma(device):
     split_rows = torch.tensor([0, 2], device=device)  # child 1 at original slots
     new_rows = torch.tensor([4, 5], device=device)  # child 2 appended
     for rows in (split_rows, new_rows):
-        assert torch.allclose(p.sigma_1[rows], e1[idx])
-        assert torch.allclose(p.sigma_2[rows], e2[idx])
+        assert torch.allclose(p.sigma_1[0][rows], e1[idx])
+        assert torch.allclose(p.sigma_2[0][rows], e2[idx])
     # Child centroids are symmetric about the original centroid.
-    assert torch.allclose((p.centroids[split_rows] + p.centroids[new_rows]) / 2, c[idx])
+    assert torch.allclose(
+        (p.centroids[0][split_rows] + p.centroids[0][new_rows]) / 2, c[idx]
+    )
+
+
+def test_meta_splitter_uses_1d_view(device):
+    """MetaSplitter must see 1D per-splat params despite always-on B."""
+    from splanything.primitives import MetaPrimitive
+
+    torch.manual_seed(0)
+    p = MetaPrimitive(GaussianPrimitive(size=4), size=6).to(device)
+    scales_1_before = p.scales_1[0].detach().clone()
+    scales_2_before = p.scales_2[0].detach().clone()
+    idx = torch.tensor([True, False, True, False, False, False], device=device)
+    p.split(idx)
+    assert len(p) == 8
+    longest = scales_1_before[idx] > scales_2_before[idx]
+    expected = scales_1_before.clone()
+    expected[idx] = torch.where(
+        longest, scales_1_before[idx] / 2, scales_1_before[idx]
+    )
+    assert torch.allclose(p.scales_1[0][:6], expected)
 
 
 # --------------------------------------------------------------------------- #
@@ -100,12 +121,14 @@ def test_mapped_sample_processor_proc_fn_receives_sampled_vals():
 
     proc = MappedSampleProcessor(FlexibleSampleProcessor(lambda s, p: s), mp, proc_fn)
     sample = SampleOutput(
-        rgb=torch.rand(4, 3, 3), weights=torch.rand(4, 3), co=torch.rand(4, 2)
+        rgb=torch.rand(1, 4, 3, 3),
+        weights=torch.rand(1, 4, 3),
+        co=torch.rand(1, 4, 2),
     )
     out = proc(sample, prim)
-    # Batch dim dropped: per-primitive values (Np,), all 0.5 here.
-    assert seen["vals"].shape == (3,)
-    assert torch.allclose(seen["vals"], torch.full((3,), 0.5))
+    # `adjusted_coords` is a per-splat property with leading sampling axis.
+    assert seen["vals"].shape == (1, 3)
+    assert torch.allclose(seen["vals"], torch.full((1, 3), 0.5))
     assert torch.allclose(out.weights, sample.weights * 2.0)
 
 
@@ -132,7 +155,7 @@ def test_meta_forward_zeroes_outside_local_frame(device):
         child.alphas.copy_(torch.tensor([0.9], device=device))
 
     co = torch.tensor([[0.5, 0.5], [0.05, 0.05]], device=device)
-    out = meta(co)
-    assert out.weights[0].abs().sum() > 0  # inside frame: child sampled
-    assert out.weights[1].abs().sum() == 0  # outside frame: culled
-    assert out.rgb[1].abs().sum() == 0
+    out = meta(co.unsqueeze(0))
+    assert out.weights[0, 0].abs().sum() > 0  # inside frame: child sampled
+    assert out.weights[0, 1].abs().sum() == 0  # outside frame: culled
+    assert out.rgb[0, 1].abs().sum() == 0

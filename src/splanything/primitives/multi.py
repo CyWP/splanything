@@ -13,6 +13,7 @@ from torch import Tensor, nn
 
 from ..rendering.sample_output import SampleOutput
 from .base import ParamDef, Primitive, SampleProcessor, nomask
+from .mask_stack import Mask, MaskStack, PackedIndices, ValidMask
 
 if TYPE_CHECKING:
     from ..training.refinement.base import FilterRule, SplitRule
@@ -59,7 +60,6 @@ class MultiPrimitive(Primitive):
             regularizers: Name -> (regularizer, weight) broadcast to every child.
         """
         nn.Module.__init__(self)
-        self._context_masks: list[Bool[Tensor, N]] = []
         self._param_defs: dict[str, ParamDef] = {}
         self.primitives = nn.ModuleDict(primitives)
         self.register_buffer("_aspect_ratio", torch.tensor(1.0))
@@ -87,36 +87,103 @@ class MultiPrimitive(Primitive):
                 prim.scale(factor)
 
     @contextmanager
-    def masked(self, mask: Bool[Tensor, N]):
+    def masked(
+        self,
+        mask: Mask,
+        *,
+        indices: PackedIndices | None = None,
+        valid: ValidMask | None = None,
+    ):
         """Context manager for implicit masking of batched parameters.
 
         The mask is sliced by each child's (mask-aware) length, in
         ``self.primitives`` order, and each child enters its own ``masked``
-        context. Supports nested contexts (inner masks compose with outer).
+        context. Supports stacked contexts (inner masks compose with outer).
 
         Args:
-            mask: Boolean tensor spanning all children, where True=keep,
-                False=remove.
+            mask: Boolean keep-mask spanning all children, 1D or 2D.
+            indices: Packed global primitive indices spanning all children;
+                partitioned by raw value range into tight child-local packed
+                indices. Ignored when None or in a nested context (matching
+                :meth:`MaskStack.compose`).
+            valid: Validity mask matching ``indices``.
 
         Yields:
             None.
         """
+        nested = self.active
         with ExitStack() as stack:
-            tmp = []
             si = 0
             for prim in self.primitives.values():
                 ei = si + len(prim)
-                tmp.append(stack.enter_context(prim.masked(mask[si:ei])))
+                child_indices = None
+                child_valid = None
+                if indices is not None and not nested:
+                    dev = indices.device
+                    B = 1 if indices.ndim == 1 else indices.shape[0]
+                    W = indices.numel() if indices.ndim == 1 else indices.shape[1]
+                    ind = indices.unsqueeze(0) if indices.ndim == 1 else indices
+                    val = (
+                        torch.ones_like(ind, dtype=torch.bool)
+                        if valid is None
+                        else (valid.unsqueeze(0) if valid.ndim == 1 else valid)
+                    )
+                    sel = (ind >= si) & (ind < ei) & val
+                    local_mask = torch.zeros(
+                        (B, ei - si), dtype=torch.bool, device=dev
+                    )
+                    rows = torch.arange(B, device=dev).unsqueeze(1).expand_as(ind)
+                    local_mask[
+                        rows[sel], (ind[sel] - si).clamp(min=0, max=ei - si - 1)
+                    ] = True
+                    child_indices, child_valid = MaskStack._pack(
+                        local_mask, width=min(W, ei - si)
+                    )
+                    if indices.ndim == 1:
+                        child_indices, child_valid = child_indices[0], child_valid[0]
+                stack.enter_context(
+                    prim.masked(
+                        mask[..., si:ei],
+                        indices=child_indices,
+                        valid=child_valid,
+                    )
+                )
                 si = ei
             yield
 
     @contextmanager
-    def cache_properties(self):
-        """Context manager enabling cached_property caching.
+    def masked_batched(
+        self,
+        indices: Integer[Tensor, "B W"],
+        valid: Bool[Tensor, "B W"],
+    ):
+        """Mask with one padded primitive subset per batch row."""
+        mask = MaskStack.mask_from_indices(indices, valid, len(self))
+        with self.masked(mask, indices=indices, valid=valid):
+            yield
 
-        While active, @cached_property-decorated properties compute once
-        and return cached values on subsequent accesses. The cache is
-        cleared on exit. Supports nesting (outermost exit clears).
+    @contextmanager
+    def unmasked(self):
+        """Temporarily suspend mask contexts on every child primitive."""
+        with ExitStack() as stack:
+            _ = [
+                stack.enter_context(prim.unmasked())
+                for prim in self.primitives.values()
+            ]
+            yield
+
+    @property
+    def active(self) -> bool:
+        """Whether any child has an active mask context."""
+        return any(prim.active for prim in self.primitives.values())
+
+    @contextmanager
+    def cache_properties(self):
+        """Context manager enabling caching of ``primitive_property`` values.
+
+        While active, ``primitive_property(..., cached=True)`` properties
+        compute once and return cached values on subsequent accesses. The
+        cache is cleared on exit. Supports nesting (outermost exit clears).
 
         Yields:
             None.
@@ -219,58 +286,58 @@ class MultiPrimitive(Primitive):
             self.primitives[name].split(i)
         return self
 
-    def forward(self, co: Float[Tensor, "Nc 2"]) -> SampleOutput:
-        """Sample primitive values at coordinates.
+    def forward(self, co: Float[Tensor, "B Nc 2"]) -> SampleOutput:
+        """Sample primitive values at batch of coordinate sets.
 
         Args:
-            co: Coordinates to sample at (N, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            SampleOutput object.
+            SampleOutput with a leading batch dimension.
 
         Notes:
             - Uses masked batched parameters if context is active.
         """
         return SampleOutput.cat(*[p(co) for p in self.primitives.values()])
 
-    def sample_rgb(
+    def _sample_rgb(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc Np 3"]:
+    ) -> Float[Tensor, "B Nc Np 3"]:
         """Sample per-primitive RGB values at coordinates.
 
         Delegates to each contained primitive (each mask-aware under an
         active context) and concatenates along the primitive axis.
 
         Args:
-            co: Coordinates to sample at (N, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            RGB values (Nc, Np, 3), ``Np`` the (masked) primitive total.
+            RGB values (B, Nc, Np, 3), ``Np`` the (masked) primitive total.
         """
         return torch.cat(
-            [p.sample_rgb(co, **kwargs) for p in self.primitives.values()], dim=1
+            [p.sample_rgb(co, **kwargs) for p in self.primitives.values()], dim=2
         )
 
-    def sample_weights(
+    def _sample_weights(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc Np"]:
+    ) -> Float[Tensor, "B Nc Np"]:
         """Sample per-primitive weights at coordinates.
 
         Delegates to each contained primitive (each mask-aware under an
         active context) and concatenates along the primitive axis.
 
         Args:
-            co: Coordinates to sample at (N, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            Weights (Nc, Np), ``Np`` the (masked) primitive total.
+            Weights (B, Nc, Np), ``Np`` the (masked) primitive total.
         """
         return torch.cat(
-            [p.sample_weights(co, **kwargs) for p in self.primitives.values()], dim=1
+            [p.sample_weights(co, **kwargs) for p in self.primitives.values()], dim=2
         )
 
     @nomask

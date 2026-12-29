@@ -48,8 +48,8 @@ def test_len_consistent_with_batched_param_inside_mask(device):
     p = RadialFreqPrimitive(size=10).to(device)
     m = _keep_odd(10, device)
     with p.masked(m):
-        assert len(p) == p.alphas.shape[0]
-        assert len(p) == p.centroids.shape[0]
+        assert len(p) == p.alphas.shape[1]
+        assert len(p) == p.centroids.shape[1]
 
 
 def test_len_restored_on_mask_exit(device):
@@ -128,8 +128,8 @@ def test_cubic_axes_computable_under_mask(device):
     m = _keep_odd(80, device)
     with p.masked(m):
         ax_1, ax_2 = p.axes
-        assert ax_1.shape[0] == 40
-        assert ax_2.shape[0] == 40
+        assert ax_1.shape == (1, 40, 2)
+        assert ax_2.shape == (1, 40, 2)
 
 
 def test_cubic_sample_rgb_under_mask(device):
@@ -139,8 +139,8 @@ def test_cubic_sample_rgb_under_mask(device):
     m = _keep_odd(80, device)
     co = torch.rand(100, 2, device=device)
     with p.masked(m):
-        rgb = p.sample_rgb(co)  # (Nc, Np, 3)
-        assert rgb.shape[1] == 40
+        rgb = p.sample_rgb(co.unsqueeze(0))  # (1, Nc, Np, 3)
+        assert rgb.shape[2] == 40
 
 
 def test_multi_sample_rgb_under_mask(device):
@@ -154,8 +154,8 @@ def test_multi_sample_rgb_under_mask(device):
     m[0::2] = True  # 40 True
     co = torch.rand(50, 2, device=device)
     with multi.masked(m):
-        rgb = multi.sample_rgb(co)
-        assert rgb.shape[1] == int(m.sum().item())
+        rgb = multi.sample_rgb(co.unsqueeze(0))
+        assert rgb.shape[2] == int(m.sum().item())
 
 
 # --------------------------------------------------------------------------- #
@@ -173,8 +173,8 @@ def test_primitive_forward_under_mask(device):
     none = torch.zeros(4, dtype=torch.bool, device=device)
     co = torch.rand(10, 2, device=device)
     with p.masked(none):
-        out = WeightedRasterizer()(p(co))
-        assert out.shape == (10, 4)
+        out = WeightedRasterizer()(p(co.unsqueeze(0)))
+        assert out.shape == (1, 10, 4)
         assert out.abs().sum() == 0
 
 

@@ -136,7 +136,7 @@ class AttributeAttractor(Regularizer):
             ``forward`` reduces it to a scalar by averaging across
             primitives (after the optional ``weight_map`` sampling).
         """
-        co = getattr(primitive, self.coord_attr)
+        co = self._attr(primitive, self.coord_attr)
         f = self.f.to(dtype=co.dtype, device=co.device)
         if co.shape[0] == 0 or f.shape[0] == 0:
             return co.new_zeros(co.shape[:1])
@@ -148,7 +148,7 @@ class AttributeAttractor(Regularizer):
 
         loss = co.new_zeros(co.shape[:1])
         for name, target in self.attrs.items():
-            val = getattr(primitive, name)
+            val = self._attr(primitive, name)
             loss = loss + self._attr_penalty(val, target, force)
         return loss
 

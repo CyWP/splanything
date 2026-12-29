@@ -158,3 +158,8 @@ pip install -e ".[dev]"
 pytest
 python -m build
 ```
+
+## Corrections & preferences
+- **Never overwrite originals:** Don't overwrite user's source files (e.g. images in `~/Pictures`) when saving processed output; write to a new file in the target folder. _Why:_ clobbered the original `usa_aus.png`; user had to restore it from a backup. (2026-11-04)
+- **Use the 3dml env:** Run Python with `~/.micromamba/envs/3dml/bin/python` (micromamba env `3dml`), not `uv run`, `python`, or system `python3`. _Why:_ `uv run` started creating a `.venv` in the repo, which the user rejected. (2026-11-04)
+- **`Splimage.stochastic_sample(H, W)` argument order:** takes `(H, W)` — height first; user-facing "1920x1080" means W=1920, H=1080. _Why:_ passed transposed `(1920, 1080)` and got a portrait image. (2026-11-04)

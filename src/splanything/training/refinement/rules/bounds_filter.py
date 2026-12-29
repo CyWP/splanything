@@ -85,11 +85,11 @@ class BoundsFilter(FilterRule):
         Returns:
             Border distances (N,) when ``use_areas``, otherwise a dummy tensor.
         """
-        coords = getattr(primitive, self.coords_attr)
+        coords = getattr(primitive, self.coords_attr)[0]
         if self.use_areas and hasattr(primitive, "areas"):
             c_min = coords.min(dim=1).values
             c_max = coords.max(dim=1).values
-            half_extent = primitive.areas**0.5 * 0.5
+            half_extent = primitive.areas[0] ** 0.5 * 0.5
             c_min += half_extent
             c_max -= half_extent
             c_max = 1 - c_max

@@ -49,6 +49,15 @@ class Regularizer(nn.Module):
         self.weight_map = weight_map
         self._coords_attr = coords_attr
 
+    @staticmethod
+    def _attr(primitive: Primitive, name: str) -> Tensor:
+        """Fetch a per-splat parameter or property with the leading axis removed.
+
+        Both per-splat parameters and properties always carry a leading
+        sampling axis ``B``, so ``[0]`` is unambiguous for either.
+        """
+        return getattr(primitive, name)[0]
+
     def compute(self, primitive: Primitive) -> Float[Tensor, " N"]:
         """Compute unweighted per-primitive regularization values.
 
@@ -86,6 +95,8 @@ class Regularizer(nn.Module):
         """
         out = self.compute(primitive)
         if self.weight_map is not None:
-            sample_at = getattr(primitive, self._coords_attr) if co is None else co
+            sample_at = (
+                self._attr(primitive, self._coords_attr) if co is None else co
+            )
             out = out * self.weight_map.mask_sample(sample_at)[0].squeeze(-1)
         return out.mean()

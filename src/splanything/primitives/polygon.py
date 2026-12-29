@@ -8,7 +8,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, cached_property
+from .base import ParamDef, Primitive, primitive_property
 
 
 class PolygonPrimitive(Primitive):
@@ -77,25 +77,17 @@ class PolygonPrimitive(Primitive):
             alphas=ParamDef(True, True, None),
         )
 
-    @cached_property
-    def axes(self) -> Float[Tensor, "N A 2"]:
-        """Unit axes of each polygon.
-
-        Returns:
-            out: Axes (N, n_sides, 2): the reference axis
-            ``(cos(thetas), sin(thetas))`` rotated in regular
-            ``2*pi/n_sides`` steps around the circle.
-        """
+    @primitive_property(batched=True, cached=True)
+    def axes(self) -> Float[Tensor, "B N A 2"]:
+        """Unit axes of each polygon with leading batch axis."""
         steps = torch.arange(
             self._n_sides, device=self.device, dtype=self.thetas.dtype
         )  # (A,)
-        angles = self.thetas[:, None] + steps[None, :] * (
-            2 * math.pi / self._n_sides
-        )  # (N, A)
-        return torch.stack([torch.cos(angles), torch.sin(angles)], dim=-1)  # (N, A, 2)
+        angles = self.thetas[..., None] + steps * (2 * math.pi / self._n_sides)
+        return torch.stack([torch.cos(angles), torch.sin(angles)], dim=-1)
 
-    @cached_property
-    def circumradii(self) -> Float[Tensor, N]:
+    @primitive_property(batched=True, cached=True)
+    def circumradii(self) -> Float[Tensor, "B N"]:
         """Circumradius of the ``exp(-0.5)`` weight level set of each polygon.
 
         Returns:
@@ -103,8 +95,8 @@ class PolygonPrimitive(Primitive):
         """
         return self.sigma / math.cos(math.pi / self._n_sides)
 
-    @cached_property
-    def scales(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
+    @primitive_property(batched=True, cached=True)
+    def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:
@@ -114,8 +106,8 @@ class PolygonPrimitive(Primitive):
         s = self.sigma * self._sigma_cutoff
         return (s, s)
 
-    @cached_property
-    def areas(self) -> Float[Tensor, N]:
+    @primitive_property(batched=True, cached=True)
+    def areas(self) -> Float[Tensor, "B N"]:
         """Approximate area of each primitive.
 
         Returns:
@@ -147,32 +139,34 @@ class PolygonPrimitive(Primitive):
             for a given patch, using the cutoff-level circumradius as extent.
         """
         circum = (
-            self._sigma_cutoff * self.sigma / math.cos(math.pi / self._n_sides)
+            self._sigma_cutoff * self.sigma[0] / math.cos(math.pi / self._n_sides)
         )  # (N,)
         unit_patches = patch_sizes / torch.minimum(H, W)  # (P,)
-        dists = (centers[:, None, :] - self.centroids[None, :, :]).norm(dim=2)  # (P, N)
+        dists = (centers[:, None, :] - self.centroids[0][None, :, :]).norm(dim=2)
         return dists - unit_patches[:, None] < circum[None, :]
 
-    def sample_rgb(
+    def _sample_rgb(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc Np 3"]:
+    ) -> Float[Tensor, "B Nc Np 3"]:
         """Sample per-primitive colors at coordinates.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            out: RGB tensor (Nc, Np, 3): each primitive's constant color.
+            out: RGB tensor (B, Nc, Np, 3): each primitive's constant color.
         """
-        return self.color[None, :, :].expand(co.shape[0], -1, -1)
+        B, Nc, _ = co.shape
+        color = self.color  # (B, Np, 3)
+        return color[:, None, :, :].expand(B, Nc, -1, -1)
 
-    def sample_weights(
+    def _sample_weights(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc N"]:
+    ) -> Float[Tensor, "B Nc Np"]:
         """Sample per-primitive weights at coordinates.
 
         Gaussian falloff of the offset's projection onto the most closely
@@ -180,16 +174,17 @@ class PolygonPrimitive(Primitive):
         the positive-aligned projection), scaled by alpha.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            out: Weights tensor (Nc, Np).
+            out: Weights tensor (B, Nc, Np).
         """
         centroids = self.centroids
         sigma = self.sigma
         alpha = self.alphas
-        deltas = co[:, None, :] - centroids[None, :, :]  # (Nc, N, 2)
-        dots = torch.einsum("nid,iad->nia", deltas, self.axes)  # (Nc, N, A)
-        proj = dots.amax(dim=-1)  # (Nc, N) positive-aligned projection
-        weights = torch.exp(-(proj**2) / (2 * sigma**2 + 1e-8))
-        return weights * alpha[None, :]
+        axes = self.axes  # (B, Np, A, 2)
+        deltas = co[:, :, None, :] - centroids[:, None, :, :]  # (B, Nc, Np, 2)
+        dots = torch.einsum("bcpi,bpai->bcpa", deltas, axes)  # (B, Nc, Np, A)
+        proj = dots.amax(dim=-1)  # (B, Nc, Np) positive-aligned projection
+        weights = torch.exp(-(proj**2) / (2 * sigma[:, None, :] ** 2 + 1e-8))
+        return weights * alpha[:, None, :]

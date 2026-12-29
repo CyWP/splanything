@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import copy
 import functools
+import inspect
 import logging
 import math
-from collections.abc import ItemsView
+from collections.abc import Callable, ItemsView
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ from torch import Tensor, nn
 from ..rendering.processors.base import SampleProcessor
 from ..rendering.sample_output import SampleOutput
 from .initializers.base import Initializer
+from .mask_stack import Mask, MaskStack, PackedIndices, ValidMask
 from .splitters.base import Splitter
 
 if TYPE_CHECKING:
@@ -28,36 +30,84 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 
-class cached_property:
-    """Descriptor for context-aware cached properties.
+class _PrimitiveProperty:
+    """Descriptor backing :func:`primitive_property` on :class:`Primitive`."""
 
-    Behaves like a normal @property outside a cache_properties() context
-    (recomputed on every access). Inside an active cache_properties()
-    context on the owning Primitive instance, the value is computed once
-    and returned from _property_cache on subsequent accesses.
-
-    Uses object.__getattribute__ internally to avoid recursion with
-    Primitive.__getattribute__.
-    """
-
-    def __init__(self, func):
-        """Store the decorated function."""
+    def __init__(self, func: Callable[..., Any], *, batched: bool, cached: bool):
+        if not inspect.isfunction(func):
+            raise TypeError("primitive_property must decorate a method")
         self.func = func
         self.name = func.__name__
+        self.batched = batched
+        self.cached = cached
         self.__doc__ = func.__doc__
 
-    def __get__(self, instance, owner):
-        if instance is None:
-            return self
-        inst_dict = object.__getattribute__(instance, "__dict__")
-        cache = inst_dict.get("_property_cache")
-        active = inst_dict.get("_cache_active", False)
-        if active and cache is not None and self.name in cache:
+    def __set_name__(self, owner: type, name: str):
+        # __init__ runs inside the class body before `owner` exists; this is
+        # the first point where the Primitive subclass can be checked. The
+        # `Primitive` class itself is not bound in globals yet during its own
+        # creation, so accept it by identity of name and module.
+        self.name = name
+        if owner.__name__ == "Primitive" and owner.__module__ == __name__:
+            return
+        if not (isinstance(owner, type) and issubclass(owner, Primitive)):
+            raise TypeError(
+                f"primitive_property {name!r} must be declared on a Primitive "
+                f"subclass, got {owner.__name__}"
+            )
+
+    def _compute(self, instance: Primitive) -> Any:
+        if not self.cached:
+            return self.func(instance)
+        cache = instance._property_cache
+        if instance._cache_active and self.name in cache:
             return cache[self.name]
         value = self.func(instance)
-        if active and cache is not None:
+        if instance._cache_active:
             cache[self.name] = value
         return value
+
+    def __get__(self, instance: Primitive | None, owner: type[Primitive]) -> Any:
+        if instance is None:
+            return self
+        return self._compute(instance)
+
+
+def primitive_property(*, batched: bool, cached: bool):
+    """Declare whether a property is per-splat and whether it is cached.
+
+    Args:
+        batched: Whether the property represents a per-splat attribute
+            (matching ``ParamDef.batched``) rather than a value global to the
+            whole primitive. Every per-splat parameter and property always
+            carries a leading sampling-batch axis ``B`` (``B = 1`` outside
+            sampling), including inside ``@nomask`` / ``unmasked()``.
+        cached: If True, compute once per ``cache_properties()`` context;
+            otherwise recompute on every access.
+    """
+
+    def decorate(func):
+        return _PrimitiveProperty(func, batched=batched, cached=cached)
+
+    return decorate
+
+
+def with_batched_params(method):
+    """Explicit marker: per-splat parameters already carry a leading axis.
+
+    Retained as a declaration on sampling methods; no context switch is needed
+    since ``MaskStack.gather()`` always returns ``(B, ...)``.
+    """
+    return method
+
+
+def with_batched_result(method):
+    """Explicit marker: results already carry a leading batch axis.
+
+    Retained as a declaration alongside ``with_batched_params``; no context
+    switch is needed since ``MaskStack.gather()`` always returns ``(B, ...)``.
+    """
+    return method
 
 
 class nomask:
@@ -190,7 +240,7 @@ class Primitive(nn.Module):
         self._batched_params: set[str] = set()
         self._stable_params: set[str] = set()
         self._scalable_params: set[str] = set()
-        self._context_masks: list[Bool[Tensor, N]] = []
+        self._mask_stack = MaskStack()
         self._property_cache: dict[str, Any] = {}
         self._cache_active: bool = False
         self._split_rules = []
@@ -316,58 +366,73 @@ class Primitive(nn.Module):
         raise RuntimeError("Module has no parameters or buffers")
 
     @contextmanager
-    def masked(self, mask: Bool[Tensor, N]):
+    def masked(
+        self,
+        mask: Mask,
+        *,
+        indices: PackedIndices | None = None,
+        valid: ValidMask | None = None,
+    ):
         """Context manager for implicit masking of batched parameters.
 
-        When active, accessing batched parameters returns masked versions.
-        Supports nested contexts.
+        When active, accessing batched parameters returns gathered versions
+        with a leading sampling axis: ``(1, W, ...)`` for a 1D frame, or
+        ``(B, W, ...)`` for a batched frame.
+        Supports stacked contexts: a 1D inner mask broadcasts over ``B``,
+        and a batched inner mask must share the same ``B``. Gathered tensors
+        are cached for the context, so parameters must not be mutated in
+        place; use ``@nomask`` methods instead.
 
         Args:
-            mask: Boolean tensor where True=keep, False=remove.
+            mask: Boolean keep-mask over raw primitive indices, 1D or 2D.
+            indices: Precomputed packed indices for an outer context;
+                ignored in nested contexts.
+            valid: Validity mask matching ``indices``.
 
         Yields:
             None.
         """
-        old_mask = self._context_masks[-1] if len(self._context_masks) > 0 else None
-        if old_mask is None:
-            self._context_masks.append(mask)
-        else:
-            if mask.shape == old_mask.shape:
-                self._context_masks.append(old_mask & mask)
-            elif mask.shape[0] == old_mask.sum().item():
-                m = old_mask.clone()
-                m[old_mask] = m[old_mask] & mask
-                self._context_masks.append(m)
-            else:
-                raise ValueError(
-                    "Mask incompatible within current nested mask context."
-                )
-        try:
+        with self._mask_stack.push(mask, indices=indices, valid=valid):
             yield
-        finally:
-            self._context_masks.pop()
+
+    @contextmanager
+    def masked_batched(
+        self,
+        indices: Integer[Tensor, "B W"],
+        valid: Bool[Tensor, "B W"],
+    ):
+        """Mask with one padded primitive subset per batch row.
+
+        Args:
+            indices: Raw-parameter indices per row (B, W); padded lanes
+                are ignored via ``valid``.
+            valid: Boolean mask over the primitive axis (B, W).
+
+        Yields:
+            None.
+        """
+        mask = MaskStack.mask_from_indices(indices, valid, self.size)
+        with self._mask_stack.push(mask, indices=indices, valid=valid):
+            yield
 
     @contextmanager
     def unmasked(self):
-        """Temporarily disables masking
-
-        Yields:
-            None.
-        """
-        old_masks = self._context_masks
-        self._context_masks = []
-        try:
+        """Temporarily disables masking."""
+        with self._mask_stack.unmasked():
             yield
-        finally:
-            self._context_masks = old_masks
+
+    @property
+    def active(self) -> bool:
+        """Whether an implicit mask context is active on this primitive."""
+        return object.__getattribute__(self, "_mask_stack").active
 
     @contextmanager
     def cache_properties(self):
-        """Context manager enabling cached_property caching.
+        """Context manager enabling caching of ``primitive_property`` values.
 
-        While active, @cached_property-decorated properties compute once
-        and return cached values on subsequent accesses. The cache is
-        cleared on exit. Supports nesting (outermost exit clears).
+        While active, ``primitive_property(..., cached=True)`` properties
+        compute once and return cached values on subsequent accesses. The
+        cache is cleared on exit. Supports nesting (outermost exit clears).
 
         Yields:
             None.
@@ -434,11 +499,11 @@ class Primitive(nn.Module):
         dim = 1 if ar > 1.0 else 0
         factor = min(ar, 1 / ar)
         co = co.clone()
-        co[:, dim] = (co[:, dim] - 0.5) * factor + 0.5
+        co[..., dim] = (co[..., dim] - 0.5) * factor + 0.5
         return co
 
-    @cached_property
-    def adjusted_coords(self) -> Float[Tensor, "N 2"]:
+    @primitive_property(batched=True, cached=True)
+    def adjusted_coords(self) -> Float[Tensor, "B N 2"]:
         """Centroids transformed to the square coordinate frame (inverse of the aspect adjustment)."""
         ar = self._aspect_ratio.item()
         if ar == 1.0 or not hasattr(self, "centroids"):
@@ -446,7 +511,7 @@ class Primitive(nn.Module):
         dim = 1 if ar > 1.0 else 0
         factor = min(ar, 1 / ar)
         coords = self.centroids.clone()
-        coords[:, dim] = (coords[:, dim] - 0.5) / factor + 0.5
+        coords[..., dim] = (coords[..., dim] - 0.5) / factor + 0.5
         return coords
 
     @torch.no_grad()
@@ -497,9 +562,9 @@ class Primitive(nn.Module):
         """Fetch a batched parameter, applying the active mask if any.
 
         Looks up ``name`` in ``_parameters`` / ``_buffers`` (where nn.Module
-        stores registered params/buffers) and returns the masked slice when
-        ``_context_mask`` is set, otherwise the raw tensor. Used by both
-        ``__getattribute__`` and ``__len__`` so length and access agree.
+        stores registered params/buffers) and delegates gathering/caching to
+        ``_mask_stack``. Used by both ``__getattribute__`` and ``__len__`` so
+        length and access agree.
 
         Args:
             name: Name of a registered batched parameter.
@@ -521,22 +586,7 @@ class Primitive(nn.Module):
             raise AttributeError(
                 f"{type(self).__name__!s} has no batched parameter {name!r}"
             )
-        msk = self._context_masks[-1] if len(self._context_masks) > 0 else None
-        if msk is None:
-            return p
-        if msk.shape[0] < p.shape[0]:
-            # Only happens if a split was done in masked context
-            msk = torch.cat(
-                [
-                    msk,
-                    torch.ones(
-                        p.shape[0] - msk.shape[0],
-                        device=msk.device,
-                        dtype=torch.bool,
-                    ),
-                ]
-            )
-        return p[msk]
+        return object.__getattribute__(self, "_mask_stack").gather(name, p)
 
     def __getattribute__(self, name: str) -> Any:
         batched = object.__getattribute__(self, "__dict__").get(
@@ -675,8 +725,12 @@ class Primitive(nn.Module):
         )
         if len(batched) == 0:
             return 0
+        stack = object.__getattribute__(self, "_mask_stack")
+        count = stack.primitive_count
+        if count is not None:
+            return count
         name = next(iter(batched))
-        return object.__getattribute__(self, "_batched_param")(name).shape[0]
+        return object.__getattribute__(self, "_batched_param")(name).shape[1]
 
     @nomask
     def _validate_batched_sizes(self):
@@ -787,70 +841,94 @@ class Primitive(nn.Module):
         self.update_parameters(updates)
         return self
 
+    @with_batched_params
     def sample_rgb(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc Np 3"]:
-        """Sample per-primitive RGB values at coordinates.
+    ) -> Float[Tensor, "B Nc Np 3"]:
+        """Sample per-primitive RGB values in a broadcasted parameter context.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            out: RGB values (Nc, Np, 3), ``Np`` the (masked) primitive count.
+            out: RGB values (B, Nc, Np, 3), ``Np`` the (masked) primitive count.
+        """
+        return self._sample_rgb(co, **kwargs)
+
+    def _sample_rgb(
+        self,
+        co: Float[Tensor, "B Nc 2"],
+        **kwargs,
+    ) -> Float[Tensor, "B Nc Np 3"]:
+        """Implement per-primitive RGB sampling with broadcasted parameters.
 
         Raises:
             NotImplementedError: Subclasses must implement.
         """
         raise NotImplementedError()
 
+    @with_batched_params
     def sample_weights(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc Np"]:
-        """Sample per-primitive weights at coordinates.
+    ) -> Float[Tensor, "B Nc Np"]:
+        """Sample per-primitive weights in a broadcasted parameter context.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            out: Weights (Nc, Np), ``Np`` the (masked) primitive count.
+            out: Weights (B, Nc, Np), ``Np`` the (masked) primitive count.
+        """
+        return self._sample_weights(co, **kwargs)
+
+    def _sample_weights(
+        self,
+        co: Float[Tensor, "B Nc 2"],
+        **kwargs,
+    ) -> Float[Tensor, "B Nc Np"]:
+        """Implement per-primitive weight sampling with broadcasted parameters.
 
         Raises:
             NotImplementedError: Subclasses must implement.
         """
         raise NotImplementedError()
 
-    def forward(self, co: Float[Tensor, "Nc 2"]) -> SampleOutput:
-        """Sample primitive values at coordinates.
+    def forward(self, co: Float[Tensor, "B Nc 2"]) -> SampleOutput:
+        """Sample primitive values at batch of coordinate sets.
 
         Args:
-            co: Coordinates to sample at (N, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            SampleOutput object.
+            SampleOutput with a leading batch dimension.
 
         Notes:
             - Returns zeros if len(self) == 0.
             - Uses masked batched parameters if context is active.
         """
+        B, Nc, _ = co.shape
         if len(self) == 0:
-            return SampleOutput(
-                rgb=torch.zeros(
-                    (co.shape[0], 1, 3), device=self.device, dtype=co.dtype
-                ),
-                weights=torch.zeros(
-                    (co.shape[0], 1), device=self.device, dtype=co.dtype
-                ),
+            sample = SampleOutput(
+                rgb=torch.zeros((B, Nc, 1, 3), device=self.device, dtype=co.dtype),
+                weights=torch.zeros((B, Nc, 1), device=self.device, dtype=co.dtype),
                 co=co,
             )
-        co_t = self._co_transform(co)
-        with self.cache_properties():
-            rgb = self.sample_rgb(co_t)
-            weights = self.sample_weights(co_t)
-        sample = SampleOutput(rgb=rgb, weights=weights, co=co)
+        else:
+            co_t = self._co_transform(co)
+            with self.cache_properties():
+                rgb = self._sample_rgb(co_t)
+                weights = self._sample_weights(co_t)
+            valid = object.__getattribute__(self, "_mask_stack").valid
+            if valid is not None:
+                # Padded primitive lanes share raw indices; zero their weights
+                # so gather backward does not accumulate their gradients.
+                scale = valid[:, None, :] if valid.ndim == 2 else valid[None, None, :]
+                weights = weights * scale
+            sample = SampleOutput(rgb=rgb, weights=weights, co=co)
         for proc in self._sample_processors:
             sample = proc(sample, self)
         return sample
@@ -962,8 +1040,9 @@ class Primitive(nn.Module):
             param = self.__getattr__(name)
             if param.grad is not None:
                 grad = param.grad
-                if len(self._context_masks) > 0:
-                    grad = grad[self._context_masks[-1]]
+                idx = object.__getattribute__(self, "_mask_stack").indices
+                if idx is not None:
+                    grad = grad.index_select(0, idx.reshape(-1))
                 grads[name] = grad
         return grads.items()
 

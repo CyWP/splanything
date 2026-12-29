@@ -23,13 +23,13 @@ def _unit_polygon(n_sides: int = 6, theta: float = 0.0) -> PolygonPrimitive:
 def test_axes_regularly_spaced():
     """Axes are the reference axis rotated in regular 2*pi/n_sides steps."""
     p = _unit_polygon(n_sides=5, theta=0.3)
-    axes = p.axes  # (1, 5, 2)
-    assert axes.shape == (1, 5, 2)
-    angles = torch.atan2(axes[0, :, 1], axes[0, :, 0])
+    axes = p.axes  # (B=1, N=1, A=5, 2)
+    assert axes.shape == (1, 1, 5, 2)
+    angles = torch.atan2(axes[0, 0, :, 1], axes[0, 0, :, 0])
     expected = torch.arange(5) * (2 * torch.pi / 5)
     diff = ((angles - 0.3 - expected + torch.pi) % (2 * torch.pi)) - torch.pi
     assert torch.allclose(diff, torch.zeros(5), atol=1e-5)
-    assert torch.allclose(axes.norm(dim=-1), torch.ones(1, 5), atol=1e-6)
+    assert torch.allclose(axes.norm(dim=-1), torch.ones(1, 1, 5), atol=1e-6)
 
 
 def test_projection_onto_closest_axis_is_positive():
@@ -37,20 +37,22 @@ def test_projection_onto_closest_axis_is_positive():
     p = _unit_polygon(n_sides=6)
     co = torch.rand(500, 2)
     deltas = co - p.centroids[None, 0, :]
-    axes = p.axes[0]  # (6, 2)
+    axes = p.axes[0, 0]  # (6, 2)
     dots = deltas @ axes.T  # (500, 6)
     proj = dots.amax(dim=-1)
     assert (proj >= 0).all()
-    weights = p.sample_weights(co)
+    weights = p.sample_weights(co.unsqueeze(0))
     expected = torch.exp(-(proj**2) / (2 * p.sigma**2 + 1e-8))
-    assert torch.allclose(weights[:, 0], expected, atol=1e-6)
+    assert torch.allclose(weights[0, :, 0], expected, atol=1e-6)
 
 
 def test_weight_at_inradius_along_axis():
     """At distance sigma along an axis, the projection equals sigma."""
     p = _unit_polygon(n_sides=6, theta=0.0)
     co = torch.tensor([[0.5 + 1.0, 0.5]])  # along the reference axis
-    assert torch.allclose(p.sample_weights(co), torch.exp(torch.tensor([-0.5])))
+    assert torch.allclose(
+        p.sample_weights(co.unsqueeze(0))[0, :, 0], torch.exp(torch.tensor([-0.5]))
+    )
 
 
 def test_level_set_is_regular_polygon():
@@ -66,8 +68,16 @@ def test_level_set_is_regular_polygon():
     co_bis = torch.tensor(
         [[0.5 + r_bis * math.cos(math.pi / n), 0.5 + r_bis * math.sin(math.pi / n)]]
     )
-    assert torch.allclose(p.sample_weights(co_axis), torch.tensor([target]), atol=1e-6)
-    assert torch.allclose(p.sample_weights(co_bis), torch.tensor([target]), atol=1e-6)
+    assert torch.allclose(
+        p.sample_weights(co_axis.unsqueeze(0))[0, :, 0],
+        torch.tensor([target]),
+        atol=1e-6,
+    )
+    assert torch.allclose(
+        p.sample_weights(co_bis.unsqueeze(0))[0, :, 0],
+        torch.tensor([target]),
+        atol=1e-6,
+    )
     # Intermediate directions fall inside the level set (polygon edges, not a circle)
     co_mid = torch.tensor(
         [
@@ -77,7 +87,7 @@ def test_level_set_is_regular_polygon():
             ]
         ]
     )
-    w_mid = p.sample_weights(co_mid)
+    w_mid = p.sample_weights(co_mid.unsqueeze(0))[0, 0, 0]
     assert w_mid > target * 1.001
 
 
@@ -90,7 +100,7 @@ def test_theta_rotates_the_polygon():
         [[0.5, 0.5 + d]]
     )  # straight up: bisector for theta=0, axis for theta=pi/2
     # For theta = pi/6 the nearest axis is at pi/2 offset pi/6 from straight up
-    w = p.sample_weights(co)
+    w = p.sample_weights(co.unsqueeze(0))[0, :, 0]
     proj = d * math.cos(math.pi / 6)
     expected = math.exp(-(proj**2) / 2)
     assert torch.allclose(w, torch.tensor([expected]), atol=1e-6)
@@ -110,9 +120,9 @@ def test_sample_shapes_and_gradient_flow():
     """forward() shapes match the contract; gradients reach every parameter."""
     p = PolygonPrimitive(size=3, n_sides=5)
     co = torch.rand(16, 2)
-    out = p(co)
-    assert out.rgb.shape == (16, 3, 3)
-    assert out.weights.shape == (16, 3)
+    out = p(co.unsqueeze(0))
+    assert out.rgb.shape == (1, 16, 3, 3)
+    assert out.weights.shape == (1, 16, 3)
     (out.weights.sum() + out.rgb.sum()).backward()
     grads = dict(p.named_grads())
     assert set(grads) == {"centroids", "thetas", "sigma", "color", "alphas"}
@@ -153,6 +163,6 @@ def test_split_and_filter_integration():
     orig_sigma = p.sigma.detach().clone()
     p.split(torch.tensor([True, False, True, False]))
     assert len(p) == 6
-    assert torch.allclose(p.sigma[0], orig_sigma[0] / math.sqrt(2), atol=1e-6)
-    assert torch.allclose(p.sigma[1], orig_sigma[1], atol=1e-6)
+    assert torch.allclose(p.sigma[0, 0], orig_sigma[0, 0] / math.sqrt(2), atol=1e-6)
+    assert torch.allclose(p.sigma[0, 1], orig_sigma[0, 1], atol=1e-6)
     assert p.check_filter() is None

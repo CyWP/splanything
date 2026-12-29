@@ -6,7 +6,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, cached_property
+from .base import ParamDef, Primitive, primitive_property
 from .splitters.base import Splitter
 
 
@@ -45,8 +45,8 @@ class CubicFanSplitter(Splitter):
             return new_param, new_param
         if name == "centroids":
             ax_1, ax_2 = p.axes
-            ax_1 *= p.range_1[:, None]
-            ax_2 *= p.range_2[:, None]
+            ax_1 = ax_1 * p.range_1[:, None]
+            ax_2 = ax_2 * p.range_2[:, None]
             disp = torch.where(r_mask[:, None].repeat(1, 2), ax_1, ax_2) / 4
             return split_param + disp, split_param - disp
 
@@ -89,35 +89,23 @@ class CubicFanPrimitive(Primitive):
         """Default splitter: ``CubicFanSplitter`` for all parameters."""
         return CubicFanSplitter()
 
-    @cached_property
-    def axes(self) -> tuple[Float[Tensor, "N 2"], Float[Tensor, "N 2"]]:
-        """Compute gradient axes from rotation matrices.
-
-        Returns:
-            Tuple of (ax_1, ax_2) where each is (N, 2) representing the
-            two perpendicular axes of each gradient. ax_2 is ax_1 rotated
-            90 degrees counterclockwise.
-        """
-        ax_1 = self.R @ self.ref_axis
-        ax_2 = torch.stack([ax_1[:, 1], -ax_1[:, 0]], dim=1)
+    @primitive_property(batched=True, cached=True)
+    def axes(self) -> tuple[Float[Tensor, "B N 2"], Float[Tensor, "B N 2"]]:
+        """Perpendicular gradient axes with leading batch axis."""
+        ax_1 = self.R @ self.ref_axis  # (*, N, 2)
+        ax_2 = torch.stack([ax_1[..., 1], -ax_1[..., 0]], dim=-1)
         return ax_1, ax_2
 
-    @cached_property
-    def R(self) -> Float[Tensor, "N 2 2"]:
-        """Rotation matrices for all primitives.
+    @primitive_property(batched=True, cached=True)
+    def R(self) -> Float[Tensor, "B N 2 2"]:
+        """Rotation matrices with leading batch axis."""
+        thetas = self.thetas  # (B, N)
+        angle = 2 * torch.pi * thetas
+        cos, sin = torch.cos(angle), torch.sin(angle)
+        return torch.stack([cos, -sin, sin, cos], dim=-1).view(*thetas.shape, 2, 2)
 
-        Returns:
-            Rotation matrices (N, 2, 2).
-        """
-        thetas = self.thetas
-        thetapipi = (2 * torch.pi * thetas).unsqueeze(1)
-        cos = torch.cos(thetapipi)
-        sin = torch.sin(thetapipi)
-        out = torch.stack([cos, -sin, sin, cos], dim=1).reshape(thetas.shape[0], 2, 2)
-        return out
-
-    @cached_property
-    def areas(self) -> Float[Tensor, N]:
+    @primitive_property(batched=True, cached=True)
+    def areas(self) -> Float[Tensor, "B N"]:
         """Approximate area of each primitive for normalization.
 
         Returns:
@@ -125,8 +113,8 @@ class CubicFanPrimitive(Primitive):
         """
         return torch.maximum(self.range_1, self.range_2) ** 2 * 4
 
-    @cached_property
-    def scales(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
+    @primitive_property(batched=True, cached=True)
+    def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:
@@ -142,66 +130,67 @@ class CubicFanPrimitive(Primitive):
         H: Integer[Tensor, P],
         W: Integer[Tensor, P],
     ) -> Bool[Tensor, "P N"]:
-        range_max = torch.maximum(self.range_1, self.range_2)
+        range_max = torch.maximum(self.range_1[0], self.range_2[0])
         unit_patches = patch_sizes / torch.minimum(H, W)
-        dists = (centers[:, None, :] - self.centroids[None, :, :]).norm(dim=2)
+        dists = (centers[:, None, :] - self.centroids[0][None, :, :]).norm(dim=2)
         return dists - unit_patches[:, None] < range_max[None, :]
 
-    def sample_rgb(
+    def _sample_rgb(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc Np 3"]:
+    ) -> Float[Tensor, "B Nc Np 3"]:
         """Sample per-primitive colors at coordinates.
 
         Returns ``color_1`` or ``color_2`` per primitive depending on
         which gradient axis the coordinate aligns with.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            RGB tensor (Nc, Np, 3).
+            RGB tensor (B, Nc, Np, 3).
         """
         ax_1, ax_2 = self.axes
         centroids = self.centroids
         color_1 = self.color_1
         color_2 = self.color_2
-        deltas = co[:, None, :] - centroids[None, :, :]  # [Nc, N, 2]
-        dot1 = (deltas * ax_1).sum(dim=-1).abs()  # [Nc, N]
-        dot2 = (deltas * ax_2).sum(dim=-1).abs()  # [Nc, N]
-        axmask = dot1 > dot2  # [Nc, N]
-        return torch.where(axmask[:, :, None], color_1[None, :, :], color_2[None, :, :])
+        deltas = co[:, :, None, :] - centroids[:, None, :, :]  # (B, Nc, Np, 2)
+        dot1 = (deltas * ax_1[:, None, :, :]).sum(dim=-1).abs()
+        dot2 = (deltas * ax_2[:, None, :, :]).sum(dim=-1).abs()
+        axmask = dot1 > dot2
+        return torch.where(
+            axmask[..., None], color_1[:, None, :, :], color_2[:, None, :, :]
+        )
 
-    def sample_weights(
+    def _sample_weights(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc N"]:
+    ) -> Float[Tensor, "B Nc Np"]:
         """Sample per-primitive weights at coordinates.
 
         Linear falloff from the centroid along the dominant axis over its
         range, times an angular-alignment factor, all squared.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            Weights tensor (Nc, Np).
+            Weights tensor (B, Nc, Np).
         """
         ax_1, ax_2 = self.axes
         centroids = self.centroids
         range_1 = self.range_1
         range_2 = self.range_2
-        deltas = co[:, None, :] - centroids[None, :, :]  # [Nc, N, 2]
-        dists = deltas.norm(dim=-1)  # [Nc, N]
-        dot1 = (deltas * ax_1).sum(dim=-1).abs()  # [Nc, N]
-        dot2 = (deltas * ax_2).sum(dim=-1).abs()  # [Nc, N]
-        axmask = dot1 > dot2  # [Nc, N]
-        dots = torch.where(axmask, dot1, dot2)  # [Nc, N]
-        ranges = torch.where(axmask, range_1[None, :], range_2[None, :])  # [Nc, N]
-        weights = (
+        deltas = co[:, :, None, :] - centroids[:, None, :, :]  # (B, Nc, Np, 2)
+        dists = deltas.norm(dim=-1)
+        dot1 = (deltas * ax_1[:, None, :, :]).sum(dim=-1).abs()
+        dot2 = (deltas * ax_2[:, None, :, :]).sum(dim=-1).abs()
+        axmask = dot1 > dot2
+        dots = torch.where(axmask, dot1, dot2)
+        ranges = torch.where(axmask, range_1[:, None, :], range_2[:, None, :])
+        return (
             (1 - dots / (ranges.abs() + 1e-6)).clamp(0, 1)
             * ((dots / dists.clamp(min=1e-6)) ** 2).clamp(min=1e-6)
-        ) ** 2  # [Nc, N]
-        return weights
+        ) ** 2

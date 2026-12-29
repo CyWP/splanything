@@ -70,8 +70,8 @@ class AttributeMap(Regularizer):
             ``forward`` reduces it to a scalar by averaging across
             primitives (after the optional ``weight_map`` sampling).
         """
-        val = getattr(primitive, self.attr)
-        co = getattr(primitive, self.coord_attr)
+        val = self._attr(primitive, self.attr)
+        co = self._attr(primitive, self.coord_attr)
         target = self.map.mask_sample(co)[0].squeeze(0)  # (N, C) or (N,)
         if target.ndim > 1 and target.shape[-1] == 1:
             target = target.squeeze(-1)

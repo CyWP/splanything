@@ -68,7 +68,7 @@ class GradSplit(SplitRule):
                 grad_mag += g
             return grad_mag * primitive.alphas
         areas = (
-            primitive.areas
+            primitive.areas[0]
             if hasattr(primitive, "areas")
             else torch.ones(
                 (len(primitive),), device=primitive.device, dtype=primitive.dtype

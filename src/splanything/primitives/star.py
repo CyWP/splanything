@@ -8,7 +8,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, cached_property
+from .base import ParamDef, Primitive, primitive_property
 
 
 class StarPrimitive(Primitive):
@@ -61,8 +61,8 @@ class StarPrimitive(Primitive):
             alphas=ParamDef(True, True, None),
         )
 
-    @cached_property
-    def ranges(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
+    @primitive_property(batched=True, cached=True)
+    def ranges(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Sorted absolute extents per primitive.
 
         Returns:
@@ -74,18 +74,18 @@ class StarPrimitive(Primitive):
         rng_max = torch.where(rng_mask, rng_2, rng_1)
         return rng_min, rng_max
 
-    @cached_property
-    def rng_1(self) -> tuple[Float[Tensor, N]]:
+    @primitive_property(batched=True, cached=True)
+    def rng_1(self) -> tuple[Float[Tensor, "B N"]]:
         """Minimum of the two absolute ranges (N,)."""
         return self.ranges[0]
 
-    @cached_property
-    def rng_2(self) -> tuple[Float[Tensor, N]]:
+    @primitive_property(batched=True, cached=True)
+    def rng_2(self) -> tuple[Float[Tensor, "B N"]]:
         """Maximum of the two absolute ranges (N,)."""
         return self.ranges[1]
 
-    @cached_property
-    def axes(self) -> tuple[Float[Tensor, "N 2"], Float[Tensor, "N 2"]]:
+    @primitive_property(batched=True, cached=True)
+    def axes(self) -> tuple[Float[Tensor, "B N 2"], Float[Tensor, "B N 2"]]:
         """Perpendicular axes from the star rotation.
 
         Returns:
@@ -98,8 +98,8 @@ class StarPrimitive(Primitive):
         ax_2 = torch.stack([-s, c], dim=-1)
         return ax_1, ax_2
 
-    @cached_property
-    def axis_angles(self) -> Float[Tensor, "N A"]:
+    @primitive_property(batched=True, cached=True)
+    def axis_angles(self) -> Float[Tensor, "B N A"]:
         """Angles of the star's axis directions.
 
         Returns:
@@ -108,19 +108,19 @@ class StarPrimitive(Primitive):
         """
         n = self._n_axes
         return (
-            self.thetas[:, None]
+            self.thetas[..., None]
             + torch.linspace(
                 0, 2 * math.pi, n + 1, device=self.device, dtype=self.thetas.dtype
             )[:-1][None, :]
         )
 
-    @cached_property
-    def areas(self) -> Float[Tensor, N]:
+    @primitive_property(batched=True, cached=True)
+    def areas(self) -> Float[Tensor, "B N"]:
         """Approximate area of each primitive (2 * |range_1 * range_2|)."""
         return (2 * self.range_1 * self.range_2).abs()
 
-    @cached_property
-    def scales(self) -> tuple[Float[Tensor, N], Float[Tensor, N]]:
+    @primitive_property(batched=True, cached=True)
+    def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Scale parameters used by refinement/splitting.
 
         Returns:
@@ -136,31 +136,33 @@ class StarPrimitive(Primitive):
         H: Integer[Tensor, P],
         W: Integer[Tensor, P],
     ) -> Bool[Tensor, "P N"]:
-        rng = torch.maximum(self.range_1, self.range_2)
+        rng = torch.maximum(self.range_1[0], self.range_2[0])
         unit_patches = patch_sizes / torch.minimum(H, W)
-        dists = (centers[:, None, :] - self.centroids[None, :, :]).norm(dim=2)
+        dists = (centers[:, None, :] - self.centroids[0][None, :, :]).norm(dim=2)
         return dists - unit_patches[:, None] < rng[None, :]
 
-    def sample_rgb(
+    def _sample_rgb(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc N 3"]:
+    ) -> Float[Tensor, "B Nc Np 3"]:
         """Sample per-primitive colors at coordinates.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            RGB tensor (Nc, Np, 3): each primitive's constant color.
+            RGB tensor (B, Nc, Np, 3): each primitive's constant color.
         """
-        return self.color[None, :, :].expand(co.shape[0], -1, -1)
+        B, Nc, _ = co.shape
+        color = self.color  # (B, Np, 3)
+        return color[:, None, :, :].expand(B, Nc, -1, -1)
 
-    def sample_weights(
+    def _sample_weights(
         self,
-        co: Float[Tensor, "Nc 2"],
+        co: Float[Tensor, "B Nc 2"],
         **kwargs,
-    ) -> Float[Tensor, "Nc N"]:
+    ) -> Float[Tensor, "B Nc Np"]:
         """Sample per-primitive weights at coordinates.
 
         Exponential falloff of the radial distance over an angle-dependent
@@ -168,21 +170,29 @@ class StarPrimitive(Primitive):
         scaled by alpha.
 
         Args:
-            co: Coordinates to sample at (Nc, 2).
+            co: Coordinates to sample at (B, Nc, 2).
 
         Returns:
-            Weights tensor (Nc, Np).
+            Weights tensor (B, Nc, Np).
         """
         centroids = self.centroids
         alpha = self.alphas
-        rng_min, rng_max = self.ranges
-        deltas = co[:, None, :] - centroids[None, :, :]
+        thetas = self.thetas
+        # Recompute extents on batched params (the cached `ranges` property is
+        # 1D for regularizers and cannot be indexed by per-row subsets).
+        r1, r2 = self.range_1.abs(), self.range_2.abs()
+        rng_min = torch.where(r1 < r2, r1, r2)
+        rng_max = torch.where(r1 < r2, r2, r1)
+        deltas = co[:, :, None, :] - centroids[:, None, :, :]  # (B, Nc, Np, 2)
         dist = deltas.norm(dim=-1)
 
         angles = (
-            torch.atan2(deltas[..., 1], deltas[..., 0]) - self.thetas[None, :]
+            torch.atan2(deltas[..., 1], deltas[..., 0]) - thetas[:, None, :]
         ) % (torch.pi / self._n_axes) - (torch.pi / self._n_axes / 2)
         range_weights = 1 - 2 * torch.sin(angles**2) / torch.pi
-        angular_ranges = range_weights * rng_min + (1 - range_weights) * rng_max
+        angular_ranges = (
+            range_weights * rng_min[:, None, :]
+            + (1 - range_weights) * rng_max[:, None, :]
+        )
         weights = torch.exp(-(dist) / angular_ranges.clamp(min=1e-6))
-        return weights * alpha[None, :]
+        return weights * alpha[:, None, :]
