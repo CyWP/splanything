@@ -267,3 +267,25 @@ def test_nomask_method_on_multi_sees_unmasked_children(multi, device):
     with multi.masked(mask):
         sizes = [g["params"].shape[0] for g in multi.param_groups()]
     assert sizes == expected
+
+
+def test_masked_batched_partitions_by_value_range_with_tight_width(device):
+    """Packed global indices are partitioned by value range, keeping width tight.
+
+    Children must gather only their own active subset rather than their full
+    raw size, otherwise batched sampling materialises dense ``(B, Nc, N)``
+    intermediates for every child.
+    """
+    radial = RadialFreqPrimitive(size=64).to(device)
+    cubic = CubicFanPrimitive(size=64).to(device)
+    multi = MultiPrimitive({"radial": radial, "cubic": cubic})
+    full_r = radial.alphas.detach().clone()
+    full_c = cubic.alphas.detach().clone()
+    # Global indices: radial 3, 17, 61 and cubic 64+5=69, 64+40=104.
+    indices = torch.tensor([[3, 17, 61, 69, 104]], device=device)
+    valid = torch.tensor([[True] * 5], device=device)
+    with multi.masked_batched(indices, valid):
+        assert radial.alphas.shape[1] <= indices.shape[1]
+        assert cubic.alphas.shape[1] <= indices.shape[1]
+        assert torch.equal(radial.alphas[0, :3], full_r[0, [3, 17, 61]])
+        assert torch.equal(cubic.alphas[0, :2], full_c[0, [5, 40]])

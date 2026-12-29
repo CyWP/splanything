@@ -102,21 +102,52 @@ class MultiPrimitive(Primitive):
 
         Args:
             mask: Boolean keep-mask spanning all children, 1D or 2D.
-            indices: Unused; kept for the :class:`Primitive` interface.
-                Each child packs its own indices from its slice of ``mask``,
-                so arbitrary global index layouts (e.g. sorted packed rows)
-                partition correctly by raw value range.
-            valid: Unused; kept for the :class:`Primitive` interface.
+            indices: Packed global primitive indices spanning all children;
+                partitioned by raw value range into tight child-local packed
+                indices. Ignored when None or in a nested context (matching
+                :meth:`MaskStack.compose`).
+            valid: Validity mask matching ``indices``.
 
         Yields:
             None.
         """
-        del indices, valid
+        nested = self.active
         with ExitStack() as stack:
             si = 0
             for prim in self.primitives.values():
                 ei = si + len(prim)
-                stack.enter_context(prim.masked(mask[..., si:ei]))
+                child_indices = None
+                child_valid = None
+                if indices is not None and not nested:
+                    dev = indices.device
+                    B = 1 if indices.ndim == 1 else indices.shape[0]
+                    W = indices.numel() if indices.ndim == 1 else indices.shape[1]
+                    ind = indices.unsqueeze(0) if indices.ndim == 1 else indices
+                    val = (
+                        torch.ones_like(ind, dtype=torch.bool)
+                        if valid is None
+                        else (valid.unsqueeze(0) if valid.ndim == 1 else valid)
+                    )
+                    sel = (ind >= si) & (ind < ei) & val
+                    local_mask = torch.zeros(
+                        (B, ei - si), dtype=torch.bool, device=dev
+                    )
+                    rows = torch.arange(B, device=dev).unsqueeze(1).expand_as(ind)
+                    local_mask[
+                        rows[sel], (ind[sel] - si).clamp(min=0, max=ei - si - 1)
+                    ] = True
+                    child_indices, child_valid = MaskStack._pack(
+                        local_mask, width=min(W, ei - si)
+                    )
+                    if indices.ndim == 1:
+                        child_indices, child_valid = child_indices[0], child_valid[0]
+                stack.enter_context(
+                    prim.masked(
+                        mask[..., si:ei],
+                        indices=child_indices,
+                        valid=child_valid,
+                    )
+                )
                 si = ei
             yield
 
@@ -128,7 +159,7 @@ class MultiPrimitive(Primitive):
     ):
         """Mask with one padded primitive subset per batch row."""
         mask = MaskStack.mask_from_indices(indices, valid, len(self))
-        with self.masked(mask):
+        with self.masked(mask, indices=indices, valid=valid):
             yield
 
     @contextmanager
