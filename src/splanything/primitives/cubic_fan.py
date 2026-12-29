@@ -89,14 +89,14 @@ class CubicFanPrimitive(Primitive):
         """Default splitter: ``CubicFanSplitter`` for all parameters."""
         return CubicFanSplitter()
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def axes(self) -> tuple[Float[Tensor, "B N 2"], Float[Tensor, "B N 2"]]:
         """Perpendicular gradient axes with leading batch axis."""
         ax_1 = self.R @ self.ref_axis  # (*, N, 2)
         ax_2 = torch.stack([ax_1[..., 1], -ax_1[..., 0]], dim=-1)
         return ax_1, ax_2
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def R(self) -> Float[Tensor, "B N 2 2"]:
         """Rotation matrices with leading batch axis."""
         thetas = self.thetas  # (B, N)
@@ -104,7 +104,7 @@ class CubicFanPrimitive(Primitive):
         cos, sin = torch.cos(angle), torch.sin(angle)
         return torch.stack([cos, -sin, sin, cos], dim=-1).view(*thetas.shape, 2, 2)
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def areas(self) -> Float[Tensor, "B N"]:
         """Approximate area of each primitive for normalization.
 
@@ -113,7 +113,7 @@ class CubicFanPrimitive(Primitive):
         """
         return torch.maximum(self.range_1, self.range_2) ** 2 * 4
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Scale parameters used by refinement/splitting.
 

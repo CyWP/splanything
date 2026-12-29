@@ -77,7 +77,7 @@ class PolygonPrimitive(Primitive):
             alphas=ParamDef(True, True, None),
         )
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def axes(self) -> Float[Tensor, "B N A 2"]:
         """Unit axes of each polygon with leading batch axis."""
         steps = torch.arange(
@@ -86,7 +86,7 @@ class PolygonPrimitive(Primitive):
         angles = self.thetas[..., None] + steps * (2 * math.pi / self._n_sides)
         return torch.stack([torch.cos(angles), torch.sin(angles)], dim=-1)
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def circumradii(self) -> Float[Tensor, "B N"]:
         """Circumradius of the ``exp(-0.5)`` weight level set of each polygon.
 
@@ -95,7 +95,7 @@ class PolygonPrimitive(Primitive):
         """
         return self.sigma / math.cos(math.pi / self._n_sides)
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Scale parameters used by refinement/splitting.
 
@@ -106,7 +106,7 @@ class PolygonPrimitive(Primitive):
         s = self.sigma * self._sigma_cutoff
         return (s, s)
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def areas(self) -> Float[Tensor, "B N"]:
         """Approximate area of each primitive.
 

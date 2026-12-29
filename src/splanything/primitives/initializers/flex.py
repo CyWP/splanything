@@ -20,14 +20,14 @@ class FlexibleInitializer(Initializer):
         self.func = func
 
     def init_param(
-        self, name: str, param_shape: tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], per_splat: bool
     ) -> Float[Tensor, "Size ..."]:
         """Initialize a parameter tensor via the wrapped callable.
 
         Args:
             name: Parameter name.
             param_shape: Shape of the parameter tensor.
-            batched: Whether the parameter has a batch dimension (unused).
+            per_splat: Whether the parameter has a per-primitive first dimension (unused).
 
         Returns:
             Initialized tensor.

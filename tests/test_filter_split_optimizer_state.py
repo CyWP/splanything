@@ -51,7 +51,7 @@ def device():
 
 
 def _seed_grads(prim, scale=1.0):
-    for _, p in prim.batched_parameters():
+    for _, p in prim.per_splat_parameters():
         if p.requires_grad:
             p.grad = torch.full_like(p, scale)
 
@@ -85,8 +85,8 @@ def test_primitive_param_groups_lacks_name_key(device):
     )
 
 
-def test_filter_keeps_all_batched_params_in_optimizer(device):
-    """After ``Primitive.filter`` every surviving batched parameter must
+def test_filter_keeps_all_per_splat_params_in_optimizer(device):
+    """After ``Primitive.filter`` every surviving per-splat parameter must
     appear in some optimizer group (otherwise AdamW will not touch it)."""
     prim = RadialFreqPrimitive(size=5).to(device)
     opt = OptimizerWrapper(prim, AdamW, lr=0.01)
@@ -95,17 +95,17 @@ def test_filter_keeps_all_batched_params_in_optimizer(device):
     prim.filter(keep)
     opt.filter(prim.param_groups(), keep)
 
-    expected_ids = {id(p) for _, p in prim.batched_parameters()}
+    expected_ids = {id(p) for _, p in prim.per_splat_parameters()}
     actual_ids = _group_param_ids(opt)
     missing = expected_ids - actual_ids
     assert not missing, (
-        f"After filter: {len(missing)}/{len(expected_ids)} batched params "
+        f"After filter: {len(missing)}/{len(expected_ids)} per-splat params "
         f"are missing from the optimizer's param_groups. They will not be "
         f"updated by AdamW."
     )
 
 
-def test_split_keeps_all_batched_params_in_optimizer(device):
+def test_split_keeps_all_per_splat_params_in_optimizer(device):
     prim = RadialFreqPrimitive(size=4).to(device)
     opt = OptimizerWrapper(prim, AdamW, lr=0.01)
 
@@ -113,11 +113,11 @@ def test_split_keeps_all_batched_params_in_optimizer(device):
     prim.split(split_idx)
     opt.split(prim.param_groups(), split_idx)
 
-    expected_ids = {id(p) for _, p in prim.batched_parameters()}
+    expected_ids = {id(p) for _, p in prim.per_splat_parameters()}
     actual_ids = _group_param_ids(opt)
     missing = expected_ids - actual_ids
     assert not missing, (
-        f"After split: {len(missing)}/{len(expected_ids)} batched params "
+        f"After split: {len(missing)}/{len(expected_ids)} per-splat params "
         f"are missing from the optimizer's param_groups."
     )
 
@@ -195,12 +195,12 @@ def test_meta_filter_does_not_collapse_groups(device):
     prim.filter(keep)
     opt.filter(prim.param_groups(), keep)
 
-    expected_ids = {id(p) for _, p in prim.batched_parameters()}
+    expected_ids = {id(p) for _, p in prim.per_splat_parameters()}
     actual_ids = _group_param_ids(opt)
     missing = expected_ids - actual_ids
     assert not missing, (
         f"After filter on the example MetaPrimitive: "
-        f"{len(missing)}/{len(expected_ids)} batched params are missing "
+        f"{len(missing)}/{len(expected_ids)} per-splat params are missing "
         f"from optimizer.param_groups."
     )
 
@@ -221,14 +221,14 @@ def test_multiprimitive_param_groups_have_names(device):
     )
 
 
-def _all_batched_params(multi):
-    """Flatten ``MultiPrimitive.batched_parameters`` over its sub-primitives.
+def _all_per_splat_params(multi):
+    """Flatten ``MultiPrimitive.per_splat_parameters`` over its sub-primitives.
 
     ``MultiPrimitive`` itself raises ``NotImplementedError``; this helper
-    iterates each sub-primitive's batched params and yields them.
+    iterates each sub-primitive's per-splat params and yields them.
     """
     for prim in multi.primitives.values():
-        for name, p in prim.batched_parameters():
+        for name, p in prim.per_splat_parameters():
             yield name, p
 
 
@@ -244,7 +244,7 @@ def _optimizer_param_ids(opt):
 
 def test_multiprimitive_filter_also_collapses_groups(device):
     """After filtering a sub-primitive of a ``MultiPrimitive``, every
-    post-filter batched parameter must be tracked by the optimizer.
+    post-filter per-splat parameter must be tracked by the optimizer.
 
     Before the fix, ``OptimizerWrapper.filter`` used exact-name matching
     between group names (``radial$$centroids``) and ``keep_mask`` keys
@@ -266,13 +266,13 @@ def test_multiprimitive_filter_also_collapses_groups(device):
     multi.filter(keep)
     opt.filter(multi.param_groups(), keep)
 
-    primitive_ids = {id(p) for _, p in _all_batched_params(multi)}
+    primitive_ids = {id(p) for _, p in _all_per_splat_params(multi)}
     opt_ids = _optimizer_param_ids(opt)
 
     missing = primitive_ids - opt_ids
     assert not missing, (
         f"After MultiPrimitive.filter: {len(missing)} of "
-        f"{len(primitive_ids)} post-filter batched params are missing "
+        f"{len(primitive_ids)} post-filter per-splat params are missing "
         f"from optimizer.param_groups. opt.step() will not update them."
     )
 
@@ -295,20 +295,20 @@ def test_multiprimitive_split_also_collapses_groups(device):
     multi.split(split_mask)
     opt.split(multi.param_groups(), split_mask)
 
-    primitive_ids = {id(p) for _, p in _all_batched_params(multi)}
+    primitive_ids = {id(p) for _, p in _all_per_splat_params(multi)}
     opt_ids = _optimizer_param_ids(opt)
 
     missing = primitive_ids - opt_ids
     assert not missing, (
         f"After MultiPrimitive.split: {len(missing)} of "
-        f"{len(primitive_ids)} post-split batched params are missing "
+        f"{len(primitive_ids)} post-split per-splat params are missing "
         f"from optimizer.param_groups."
     )
 
 
 def test_optimizer_refs_track_primitive_refs_after_filter(device):
     """Sanity check: every optimizer group param must point to a tensor
-    the primitive actually owns (i.e. is in ``multi.batched_parameters``
+    the primitive actually owns (i.e. is in ``multi.per_splat_parameters``
     or its sub-primitives'). If the optimizer holds an orphan, opt.step()
     silently writes to a detached tensor.
     """
@@ -326,7 +326,7 @@ def test_optimizer_refs_track_primitive_refs_after_filter(device):
     multi.filter(keep)
     opt.filter(multi.param_groups(), keep)
 
-    primitive_ids = {id(p) for _, p in _all_batched_params(multi)}
+    primitive_ids = {id(p) for _, p in _all_per_splat_params(multi)}
     orphan_ids = _optimizer_param_ids(opt) - primitive_ids
     assert not orphan_ids, (
         f"After filter: optimizer holds {len(orphan_ids)} param tensors "

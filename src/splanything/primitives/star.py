@@ -61,7 +61,7 @@ class StarPrimitive(Primitive):
             alphas=ParamDef(True, True, None),
         )
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def ranges(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Sorted absolute extents per primitive.
 
@@ -74,17 +74,17 @@ class StarPrimitive(Primitive):
         rng_max = torch.where(rng_mask, rng_2, rng_1)
         return rng_min, rng_max
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def rng_1(self) -> tuple[Float[Tensor, "B N"]]:
         """Minimum of the two absolute ranges (N,)."""
         return self.ranges[0]
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def rng_2(self) -> tuple[Float[Tensor, "B N"]]:
         """Maximum of the two absolute ranges (N,)."""
         return self.ranges[1]
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def axes(self) -> tuple[Float[Tensor, "B N 2"], Float[Tensor, "B N 2"]]:
         """Perpendicular axes from the star rotation.
 
@@ -98,7 +98,7 @@ class StarPrimitive(Primitive):
         ax_2 = torch.stack([-s, c], dim=-1)
         return ax_1, ax_2
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def axis_angles(self) -> Float[Tensor, "B N A"]:
         """Angles of the star's axis directions.
 
@@ -114,12 +114,12 @@ class StarPrimitive(Primitive):
             )[:-1][None, :]
         )
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def areas(self) -> Float[Tensor, "B N"]:
         """Approximate area of each primitive (2 * |range_1 * range_2|)."""
         return (2 * self.range_1 * self.range_2).abs()
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Scale parameters used by refinement/splitting.
 
@@ -178,7 +178,7 @@ class StarPrimitive(Primitive):
         centroids = self.centroids
         alpha = self.alphas
         thetas = self.thetas
-        # Recompute extents on batched params (the cached `ranges` property is
+        # Recompute extents on per-splat params (the cached `ranges` property is
         # 1D for regularizers and cannot be indexed by per-row subsets).
         r1, r2 = self.range_1.abs(), self.range_2.abs()
         rng_min = torch.where(r1 < r2, r1, r2)

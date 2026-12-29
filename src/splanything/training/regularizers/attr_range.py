@@ -20,10 +20,10 @@ class AttributeRange(Regularizer):
 
     Each bound may be a scalar or a tensor matching the attribute shape;
     tensors are unsqueezed on dim=0 for broadcasting against the
-    ``primitive``'s batched attribute.
+    ``primitive``'s per-splat attribute.
 
     Attributes:
-        attr_name: Name of the batched primitive attribute to clamp.
+        attr_name: Name of the per-splat primitive attribute to clamp.
         min: Optional lower bound (scalar or tensor).
         max: Optional upper bound (scalar or tensor).
         target: Optional target value (scalar or tensor).
@@ -44,7 +44,7 @@ class AttributeRange(Regularizer):
         """Initialize the regularizer.
 
         Args:
-            attr_name: Name of the batched attribute to regularize.
+            attr_name: Name of the per-splat attribute to regularize.
             min: Optional lower bound.
             max: Optional upper bound.
             target: Optional target value.

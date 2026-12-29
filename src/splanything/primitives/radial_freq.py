@@ -14,14 +14,14 @@ class RadialFreqInitializer(Initializer):
     """Initializer sampling ``freq`` and ``floor`` for radial frequency splats."""
 
     def init_param(
-        self, name: str, param_shape: tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], per_splat: bool
     ) -> Float[Tensor, "N ..."]:
         """Initialize a parameter tensor.
 
         Args:
             name: Parameter name.
             param_shape: Shape of the parameter tensor.
-            batched: Whether the parameter has a batch dimension.
+            per_splat: Whether the parameter has a per-primitive first dimension.
 
         Returns:
             Initialized tensor; ``freq`` is scaled by pi, ``floor`` is
@@ -31,7 +31,7 @@ class RadialFreqInitializer(Initializer):
             return (torch.randn(param_shape)) * torch.pi
         if name == "floor":
             return torch.randn(param_shape)
-        return super().init_param(name, param_shape, batched)
+        return super().init_param(name, param_shape, per_splat)
 
 
 class RadialFreqPrimitive(Primitive):
@@ -73,7 +73,7 @@ class RadialFreqPrimitive(Primitive):
         """Default initializer: ``RadialFreqInitializer`` for all parameters."""
         return RadialFreqInitializer()
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Scale parameters used by refinement/splitting.
 
@@ -83,7 +83,7 @@ class RadialFreqPrimitive(Primitive):
         s = self.sigma * self._sigma_cutoff
         return (s, s)
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def areas(self) -> Float[Tensor, "B N"]:
         """Approximate area of each primitive.
 
@@ -93,7 +93,7 @@ class RadialFreqPrimitive(Primitive):
         """
         return (self.sigma * self._sigma_cutoff) ** 2 * math.pi
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def orientations(self) -> Float[Tensor, "B N 2"]:
         """Unit direction vectors along each primitive's ray phase offset.
 

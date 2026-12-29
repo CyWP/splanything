@@ -94,7 +94,7 @@ class MultiPrimitive(Primitive):
         indices: PackedIndices | None = None,
         valid: ValidMask | None = None,
     ):
-        """Context manager for implicit masking of batched parameters.
+        """Context manager for implicit masking of per-splat parameters.
 
         The mask is sliced by each child's (mask-aware) length, in
         ``self.primitives`` order, and each child enters its own ``masked``
@@ -205,14 +205,14 @@ class MultiPrimitive(Primitive):
         """Update parameters with new tensors.
 
         Replaces parameters with new tensors. After update, validates that
-        all batched parameters have the same size in their first dimension.
+        all per-splat parameters have the same size in their first dimension.
 
         Args:
             updates: Dict of Dict mapping parameter names to new tensors.
 
         Raises:
             KeyError: If a parameter name is not found.
-            ValueError: If batched parameters have inconsistent first-dimension sizes.
+            ValueError: If per-splat parameters have inconsistent first-dimension sizes.
         """
         for name, updated_params in updates.items():
             prim = self.primitives[name]
@@ -228,10 +228,10 @@ class MultiPrimitive(Primitive):
         return sum([len(prim) for prim in self.primitives.values()])
 
     @nomask
-    def _validate_batched_sizes(self):
-        """Ensure all batched parameters have the same first-dimension size."""
+    def _validate_per_splat_sizes(self):
+        """Ensure all per-splat parameters have the same first-dimension size."""
         for prim in self.primitives.values():
-            prim._validate_batched_sizes()
+            prim._validate_per_splat_sizes()
 
     def __getitem__(self, key: str) -> Primitive:
         """Child primitive by name."""
@@ -256,7 +256,7 @@ class MultiPrimitive(Primitive):
     @nomask
     @torch.no_grad()
     def filter(self, keys: dict[str, Bool[Tensor, N]]) -> MultiPrimitive:
-        """In-place index selection of batched elements.
+        """In-place index selection of per-splat elements.
 
         Filters primitive parameters to keep only elements matching key.
         Modifies the primitive in-place.
@@ -265,7 +265,7 @@ class MultiPrimitive(Primitive):
             key: Boolean mask or integer indices to select.
 
         Notes:
-            - Only applies to batched parameters (shape[0] == len(self)).
+            - Only applies to per-splat parameters (shape[0] == len(self)).
             - Used by refinement rules to cull primitives.
         """
         for name, idx in keys.items():
@@ -293,7 +293,7 @@ class MultiPrimitive(Primitive):
             SampleOutput with a leading batch dimension.
 
         Notes:
-            - Uses masked batched parameters if context is active.
+            - Uses masked per-splat parameters if context is active.
         """
         return SampleOutput.cat(*[p(co) for p in self.primitives.values()])
 
@@ -352,7 +352,7 @@ class MultiPrimitive(Primitive):
 
         Args:
             other: MultiPrimitive to append.
-            weight: Interpolation weight for non-batched (stable) params of
+            weight: Interpolation weight for global (stable) params of
                 matching children. 0 = keep original, 1 = use new. A dict
                 maps child name to per-child weight.
             ignore_exclusive: Skip unmatched children instead of adding them.
@@ -398,7 +398,7 @@ class MultiPrimitive(Primitive):
             groups.extend(pg)
         return groups
 
-    def batched_parameters(self) -> ItemsView[str, Float[Tensor, "N ..."]]:
+    def per_splat_parameters(self) -> ItemsView[str, Float[Tensor, "N ..."]]:
         """Unsupported: access parameters directly in the contained primitives."""
         raise NotImplementedError(
             f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
@@ -416,7 +416,7 @@ class MultiPrimitive(Primitive):
             f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
         )
 
-    def batched_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
+    def per_splat_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
         """Unsupported: access gradients directly in the contained primitives."""
         raise NotImplementedError(
             f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
@@ -551,7 +551,7 @@ class MultiPrimitive(Primitive):
                 continue
             if p_name not in self.primitives[child_name]._param_defs:
                 continue
-            child_pds[child_name][p_name] = ParamDef(**data)
+            child_pds[child_name][p_name] = ParamDef.from_dict(data)
 
         for name, pds in child_pds.items():
             if pds:

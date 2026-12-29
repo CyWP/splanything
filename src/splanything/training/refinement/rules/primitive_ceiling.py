@@ -118,7 +118,7 @@ class PrimitiveCeiling(FilterRule):
             return torch.rand(n, device=device, dtype=dtype)
 
         if self.strategy in ("map", "map_stochastic"):
-            values = self.map.mask_sample(getattr(primitive, self.coords_attr))[0, :, 0]
+            values = self.map.mask_sample(primitive.parameter(self.coords_attr))[0, :, 0]
             if self.strategy == "map_stochastic":
                 values = values * torch.rand(n, device=device, dtype=dtype)
             return values

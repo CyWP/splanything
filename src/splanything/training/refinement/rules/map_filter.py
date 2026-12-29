@@ -54,7 +54,7 @@ class MapFilter(FilterRule):
         Returns:
             Per-primitive probabilities (N,).
         """
-        sampled = self.map.mask_sample(getattr(primitive, self.coords_attr))
+        sampled = self.map.mask_sample(primitive.parameter(self.coords_attr))
         return sampled[0, :, 0]
 
     def judge(self, criterion: Float[Tensor, N]) -> Bool[Tensor, N]:

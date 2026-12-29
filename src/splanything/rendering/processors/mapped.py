@@ -55,7 +55,7 @@ class MappedSampleProcessor(SampleProcessor):
         Returns:
             Transformed SampleOutput.
         """
-        coords = getattr(primitive, self._coords_attr)
+        coords = primitive.parameter(self._coords_attr)
         if coords.ndim == 3:
             B, Np, _ = coords.shape
             sampled = (

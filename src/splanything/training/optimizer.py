@@ -24,7 +24,7 @@ def _resolve_subparam_key(name: str, keep_mask) -> "str | None":
     A group name matches a ``keep_mask`` key if they are equal or if the
     group name has the form ``key$$subparam_name`` (with ``$$`` as the
     separator). The separator is a non-Python-identifier character so it
-    cannot collide with any batched-parameter name produced by
+    cannot collide with any per-splat parameter name produced by
     ``Primitive.param_groups``.
 
     If the group name is prefixed with ``^^`` (it was registered through

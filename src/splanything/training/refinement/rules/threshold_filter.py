@@ -58,7 +58,7 @@ class ThresholdFilter(FilterRule):
         Returns:
             Attribute values (N, ...).
         """
-        return getattr(primitive, self.attr_name)
+        return primitive.parameter(self.attr_name)
 
     def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, N] | None:
         """Threshold the criterion and reduce trailing dimensions.

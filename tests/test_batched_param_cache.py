@@ -8,8 +8,8 @@ import torch
 from splanything.primitives import (
     GaussianPrimitive,
     primitive_property,
-    with_batched_params,
-    with_batched_result,
+    with_sampling_batch,
+    with_sampling_batch_result,
 )
 from splanything.primitives.multi import MultiPrimitive
 
@@ -54,7 +54,7 @@ def test_nested_and_unmasked_contexts():
     torch.testing.assert_close(nested, p.centroids.index_select(1, idx))
 
 
-def test_batched_grads_use_cached_indices():
+def test_per_splat_grads_use_cached_indices():
     torch.manual_seed(2)
     p = GaussianPrimitive(size=9)
     mask = _mask(9)
@@ -62,7 +62,7 @@ def test_batched_grads_use_cached_indices():
         co = torch.rand(1, 4, 2)
         weights = p.sample_weights(co)
         weights.sum().backward()
-        grads = dict(p.batched_grads())
+        grads = dict(p.per_splat_grads())
     full = {n: g.clone() for n, g in p.named_grads()}
     idx = torch.nonzero(mask).squeeze(1)
     for name, grad in grads.items():
@@ -130,18 +130,18 @@ def test_primitive_property_caching():
 
 def test_primitive_property_requires_both_flags():
     with pytest.raises(TypeError):
-        primitive_property(batched=True)
+        primitive_property(per_splat=True)
     with pytest.raises(TypeError):
         primitive_property(cached=True)
 
 
 def test_primitive_property_rejects_non_methods_and_non_primitive_classes():
     with pytest.raises(TypeError, match="must decorate a method"):
-        primitive_property(batched=True, cached=True)(42)
+        primitive_property(per_splat=True, cached=True)(42)
 
     with pytest.raises(RuntimeError) as exc:
         class NotAPrimitive:
-            @primitive_property(batched=True, cached=True)
+            @primitive_property(per_splat=True, cached=True)
             def value(self):
                 return 1
 
@@ -153,16 +153,16 @@ def test_primitive_property_uncached_and_broadcasted_decorator():
     calls = []
 
     class Dummy(GaussianPrimitive):
-        @primitive_property(batched=True, cached=False)
+        @primitive_property(per_splat=True, cached=False)
         def doubled(self):
             calls.append(1)
             return self.centroids * 2
 
-        @with_batched_params
+        @with_sampling_batch
         def first_centroid(self):
             return self.centroids[:, 0]
 
-        @with_batched_result
+        @with_sampling_batch_result
         def flat_centroids(self):
             return self.centroids
 

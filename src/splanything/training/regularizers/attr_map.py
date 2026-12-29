@@ -23,8 +23,8 @@ class AttributeMap(Regularizer):
 
     Attributes:
         map: Splimage whose values serve as per-primitive targets.
-        attr: Name of the batched primitive attribute to regularize.
-        coord_attr: Name of the batched coordinate attribute used to
+        attr: Name of the per-splat primitive attribute to regularize.
+        coord_attr: Name of the per-splat coordinate attribute used to
             sample ``map`` (default ``"centroids"``).
 
     Notes:
@@ -44,9 +44,9 @@ class AttributeMap(Regularizer):
         Args:
             map: Splimage whose sampled values are the per-primitive
                 targets.  Sampled at the primitive's ``coord_attr``.
-            attr: Name of the batched attribute to compare against the
+            attr: Name of the per-splat attribute to compare against the
                 sampled map.
-            coord_attr: Name of the batched coordinate attribute used
+            coord_attr: Name of the per-splat coordinate attribute used
                 to sample ``map`` (default ``"centroids"``).
             weight_map: Optional spatial map (B, 1, H, W) sampled at
                 the primitive's ``coord_attr`` (or at an explicit

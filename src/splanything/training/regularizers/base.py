@@ -56,7 +56,7 @@ class Regularizer(nn.Module):
         Both per-splat parameters and properties always carry a leading
         sampling axis ``B``, so ``[0]`` is unambiguous for either.
         """
-        return getattr(primitive, name)[0]
+        return primitive.parameter(name)[0]
 
     def compute(self, primitive: Primitive) -> Float[Tensor, " N"]:
         """Compute unweighted per-primitive regularization values.

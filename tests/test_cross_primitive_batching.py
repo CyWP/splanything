@@ -31,7 +31,7 @@ from splanything.rendering import BatchedSampler, Sampler
 
 
 class WeirdPrimitive(Primitive):
-    """Custom primitive whose batched parameters have arbitrary names."""
+    """Custom primitive whose per-splat parameters have arbitrary names."""
 
     @property
     def default_params(self):
@@ -42,11 +42,11 @@ class WeirdPrimitive(Primitive):
             marvin=ParamDef(True, True, None),
         )
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def scales(self):
         return (self.beeble,)
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def areas(self):
         return self.beeble
 

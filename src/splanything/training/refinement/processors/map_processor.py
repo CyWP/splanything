@@ -65,7 +65,7 @@ class MapCriterionProcessor(CriterionProcessor):
         Returns:
             Modified criterion (N, ...).
         """
-        sampled = self.map.mask_sample(getattr(primitive, self.coords_attr)).view(
+        sampled = self.map.mask_sample(primitive.parameter(self.coords_attr)).view(
             criterion.shape
         )
         return self.proc_fn(sampled, criterion)

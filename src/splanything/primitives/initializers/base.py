@@ -16,14 +16,14 @@ class Initializer:
     """
 
     def init_param(
-        self, name: str, param_shape: tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], per_splat: bool
     ) -> Float[Tensor, "N ..."] | Float[Tensor, "..."]:
         """Initialize a parameter tensor based on its name.
 
         Args:
             name: Parameter name; substring-matched against known patterns.
             param_shape: Shape of the parameter tensor.
-            batched: Whether the parameter has a batch dimension.
+            per_splat: Whether the parameter has a per-primitive first dimension.
 
         Returns:
             Initialized tensor (N, ...).
@@ -61,7 +61,7 @@ class Initializer:
 
         Args:
             name: Parameter name.
-            size: Number of primitives; 0 for non-batched parameters.
+            size: Number of primitives; 0 for global parameters.
             channels: Optional trailing shape of the parameter.
 
         Returns:
@@ -78,7 +78,7 @@ class Initializer:
                 )
         if size < 0:
             raise ValueError(
-                f"Value '{size}' for size is invalid. Must be 0 for non batched params and >=1 for batched params."
+                f"Value '{size}' for size is invalid. Must be 0 for global params and >=1 for per-splat params."
             )
         if size == 0:
             param_shape = () if channels is None else channels

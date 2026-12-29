@@ -33,12 +33,12 @@ _logger = logging.getLogger(__name__)
 class _PrimitiveProperty:
     """Descriptor backing :func:`primitive_property` on :class:`Primitive`."""
 
-    def __init__(self, func: Callable[..., Any], *, batched: bool, cached: bool):
+    def __init__(self, func: Callable[..., Any], *, per_splat: bool, cached: bool):
         if not inspect.isfunction(func):
             raise TypeError("primitive_property must decorate a method")
         self.func = func
         self.name = func.__name__
-        self.batched = batched
+        self.per_splat = per_splat
         self.cached = cached
         self.__doc__ = func.__doc__
 
@@ -73,12 +73,12 @@ class _PrimitiveProperty:
         return self._compute(instance)
 
 
-def primitive_property(*, batched: bool, cached: bool):
+def primitive_property(*, per_splat: bool, cached: bool):
     """Declare whether a property is per-splat and whether it is cached.
 
     Args:
-        batched: Whether the property represents a per-splat attribute
-            (matching ``ParamDef.batched``) rather than a value global to the
+        per_splat: Whether the property represents a per-splat attribute
+            (matching ``ParamDef.per_splat``) rather than a value global to the
             whole primitive. Every per-splat parameter and property always
             carries a leading sampling-batch axis ``B`` (``B = 1`` outside
             sampling), including inside ``@nomask`` / ``unmasked()``.
@@ -87,12 +87,12 @@ def primitive_property(*, batched: bool, cached: bool):
     """
 
     def decorate(func):
-        return _PrimitiveProperty(func, batched=batched, cached=cached)
+        return _PrimitiveProperty(func, per_splat=per_splat, cached=cached)
 
     return decorate
 
 
-def with_batched_params(method):
+def with_sampling_batch(method):
     """Explicit marker: per-splat parameters already carry a leading axis.
 
     Retained as a declaration on sampling methods; no context switch is needed
@@ -101,10 +101,10 @@ def with_batched_params(method):
     return method
 
 
-def with_batched_result(method):
+def with_sampling_batch_result(method):
     """Explicit marker: results already carry a leading batch axis.
 
-    Retained as a declaration alongside ``with_batched_params``; no context
+    Retained as a declaration alongside ``with_sampling_batch``; no context
     switch is needed since ``MaskStack.gather()`` always returns ``(B, ...)``.
     """
     return method
@@ -144,7 +144,7 @@ class ParamDef:
     """Declaration of a single primitive parameter.
 
     Attributes:
-        batched (bool): Whether the parameter has a per-primitive first dimension.
+        per_splat (bool): Whether the parameter has a per-primitive first dimension.
         trainable (bool): Registered as ``nn.Parameter`` if True, buffer otherwise.
         channels (Optional[Tuple[int]]): Trailing shape per primitive; None lets
             the initializer decide.
@@ -153,7 +153,7 @@ class ParamDef:
             sqrt(factor).
     """
 
-    batched: bool
+    per_splat: bool
     trainable: bool
     channels: Tuple[int] | None = None
     lr_mod: float = 1.0
@@ -166,25 +166,37 @@ class ParamDef:
             out: Dict of all ParamDef fields.
         """
         return {
-            "batched": self.batched,
+            "per_splat": self.per_splat,
             "trainable": self.trainable,
             "channels": self.channels,
             "lr_mod": self.lr_mod,
             "scalable": self.scalable,
         }
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ParamDef:
+        """Build a ParamDef from serialized metadata, accepting legacy keys.
+
+        Old checkpoints wrote ``"batched"`` for the per-splat flag; map it to
+        ``per_splat`` so existing state dicts remain loadable.
+        """
+        d = dict(data)
+        if "per_splat" not in d and "batched" in d:
+            d["per_splat"] = d.pop("batched")
+        return cls(**d)
+
 
 class Primitive(nn.Module):
     """Base class for trainable geometric primitives.
 
-    A primitive is an ``nn.Module`` holding batched parameters (one row per
+    A primitive is an ``nn.Module`` holding per-splat parameters (one row per
     splat instance, all sharing their first dimension) plus stable
-    (non-batched) parameters. Sampling at coordinates (Nc, 2) produces
+    (global) parameters. Sampling at coordinates (Nc, 2) produces
     per-primitive values via ``sample_rgb``/``sample_weights``; ``forward``
     wraps them into a ``SampleOutput`` and applies any sample processors.
 
-    Batched parameter access is mask-aware: inside an active ``masked``
-    context, batched parameters return the masked slice (True=keep) and
+    Per-splat parameter access is mask-aware: inside an active ``masked``
+    context, per-splat parameters return the masked slice (True=keep) and
     ``len(self)`` reads the masked length.
 
     Attributes:
@@ -219,7 +231,7 @@ class Primitive(nn.Module):
     ):
         """
         Args:
-            size: Number of splat instances (rows of every batched parameter).
+            size: Number of splat instances (rows of every per-splat parameter).
             initializers: Per-parameter Initializer overrides; a single
                 Initializer applies to every parameter.
             splitters: Per-parameter Splitter overrides; a single Splitter
@@ -237,7 +249,7 @@ class Primitive(nn.Module):
         if size < 1:
             raise ValueError("Size cannot be null or negative.")
         self.size = size
-        self._batched_params: set[str] = set()
+        self._per_splat_params: set[str] = set()
         self._stable_params: set[str] = set()
         self._scalable_params: set[str] = set()
         self._mask_stack = MaskStack()
@@ -337,9 +349,9 @@ class Primitive(nn.Module):
             self.add_parameter(
                 name,
                 initializers[name](
-                    name, self.size if p_def.batched else 0, p_def.channels
+                    name, self.size if p_def.per_splat else 0, p_def.channels
                 ),
-                batched=p_def.batched,
+                per_splat=p_def.per_splat,
                 trainable=p_def.trainable,
                 lr_modifier=p_def.lr_mod,
             )
@@ -373,9 +385,9 @@ class Primitive(nn.Module):
         indices: PackedIndices | None = None,
         valid: ValidMask | None = None,
     ):
-        """Context manager for implicit masking of batched parameters.
+        """Context manager for implicit masking of per-splat parameters.
 
-        When active, accessing batched parameters returns gathered versions
+        When active, accessing per-splat parameters returns gathered versions
         with a leading sampling axis: ``(1, W, ...)`` for a 1D frame, or
         ``(B, W, ...)`` for a batched frame.
         Supports stacked contexts: a 1D inner mask broadcasts over ``B``,
@@ -462,7 +474,7 @@ class Primitive(nn.Module):
         """
         s = math.sqrt(factor)
         for name in self._scalable_params:
-            self._raw_param(name).mul_(s)
+            self.parameter(name, raw=True).mul_(s)
 
     @nomask
     @torch.no_grad()
@@ -502,7 +514,7 @@ class Primitive(nn.Module):
         co[..., dim] = (co[..., dim] - 0.5) * factor + 0.5
         return co
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def adjusted_coords(self) -> Float[Tensor, "B N 2"]:
         """Centroids transformed to the square coordinate frame (inverse of the aspect adjustment)."""
         ar = self._aspect_ratio.item()
@@ -523,10 +535,10 @@ class Primitive(nn.Module):
 
         Raises:
             KeyError: If a parameter name is unknown.
-            ValueError: If batched status would change.
+            ValueError: If per-splat status would change.
 
         Notes:
-            - ``batched`` cannot be changed.
+            - ``per_splat`` cannot be changed.
             - ``trainable`` can be changed (transfers between
               ``nn.Parameter`` and buffer).
             - ``channels`` changes are accepted but do not reshape the
@@ -536,8 +548,8 @@ class Primitive(nn.Module):
             if name not in self._param_defs:
                 raise KeyError(f"Unknown parameter: {name}")
             old_def = self._param_defs[name]
-            if new_def.batched != old_def.batched:
-                raise ValueError(f"Cannot change batched status of parameter {name!r}.")
+            if new_def.per_splat != old_def.per_splat:
+                raise ValueError(f"Cannot change per-splat status of parameter {name!r}.")
             raw = self._parameters.get(name)
             if raw is None:
                 raw = self._buffers.get(name)
@@ -584,20 +596,20 @@ class Primitive(nn.Module):
             f"{type(self).__name__!s} has no parameter or buffer {name!r}"
         )
 
-    def _batched_param(self, name: str) -> Any:
-        """Fetch a batched parameter, applying the active mask if any.
+    def _per_splat_param(self, name: str) -> Any:
+        """Fetch a per-splat parameter, applying the active mask if any.
 
         Delegates gathering/caching to ``_mask_stack``. Used by both
         ``__getattr__`` and ``__len__`` so length and access agree.
 
         Args:
-            name: Name of a registered batched parameter.
+            name: Name of a registered per-splat parameter.
 
         Returns:
             The (possibly masked) parameter tensor.
 
         Raises:
-            AttributeError: If ``name`` is not a registered batched
+            AttributeError: If ``name`` is not a registered per-splat
                 parameter.
         """
         return self._mask_stack.gather(name, self._raw_param(name))
@@ -611,16 +623,61 @@ class Primitive(nn.Module):
         """
         return self.__dict__.get(key, default)
 
+    def parameter(self, name: str, *, raw: bool = False) -> Any:
+        """Fetch a parameter by name, with or without the sampling batch axis.
+
+        Args:
+            name: Name of a registered parameter, buffer, or attribute.
+            raw: If True, return the unmasked leaf ``nn.Parameter`` / buffer
+                ``(N, ...)``, bypassing ``__getattr__`` and the mask stack.
+                If False, return what ``getattr(self, name)`` returns:
+                mask-gathered ``(B, W, ...)`` for per-splat parameters.
+
+        Raises:
+            AttributeError: If ``name`` does not exist.
+        """
+        if raw:
+            return self._raw_param(name)
+        if name in self._dict_get("_per_splat_params", ()):
+            return self._per_splat_param(name)
+        return getattr(self, name)
+
+    def is_per_splat(self, name: str) -> bool:
+        """Whether ``name`` denotes a per-splat parameter or property."""
+        if name in self._dict_get("_per_splat_params", ()):
+            return True
+        return bool(getattr(getattr(type(self), name, None), "per_splat", False))
+
+    @staticmethod
+    def _strip_sampling_axis(value: Any) -> Any:
+        """Strip a leading ``B = 1`` sampling axis from a (possibly nested) value."""
+        if isinstance(value, Tensor) and value.ndim > 0 and value.shape[0] == 1:
+            return value[0]
+        if isinstance(value, (tuple, list)):
+            return type(value)(Primitive._strip_sampling_axis(x) for x in value)
+        return value
+
+    def unbatched_attr(self, name: str) -> Any:
+        """Fetch ``name`` with the leading sampling axis stripped if per-splat.
+
+        Exposes the 1D per-splat view used by splitters without letting any
+        external class inspect ``__dict__``, ``__getattr__`` or descriptors.
+        """
+        value = getattr(self, name)
+        if not self.is_per_splat(name):
+            return value
+        return self._strip_sampling_axis(value)
+
     def __getattr__(self, name: str) -> Any:
-        """Resolve batched parameters through the active mask stack.
+        """Resolve per-splat parameters through the active mask stack.
 
         Registered parameters and buffers live in ``_parameters`` /
         ``_buffers``, not ``__dict__``, so normal attribute lookup falls
         through here for them; ``nn.Module.__getattr__`` resolves anything
         else.
         """
-        if name in self._dict_get("_batched_params", ()):
-            return self._batched_param(name)
+        if name in self._dict_get("_per_splat_params", ()):
+            return self._per_splat_param(name)
         return super().__getattr__(name)
 
     def copy(self) -> Primitive:
@@ -635,7 +692,7 @@ class Primitive(nn.Module):
         self,
         name: str,
         param: Shaped[Tensor, ""],
-        batched: bool = True,
+        per_splat: bool = True,
         trainable: bool = True,
         lr_modifier: float = 1.0,
     ):
@@ -644,26 +701,26 @@ class Primitive(nn.Module):
         Args:
             name: Parameter name.
             param: Tensor to register.
-            batched: Whether the parameter has a per-primitive first dimension.
+            per_splat: Whether the parameter has a per-primitive first dimension.
             trainable: Register as ``nn.Parameter`` if True, buffer otherwise.
             lr_modifier: Per-parameter learning-rate modifier.
 
         Raises:
             KeyError: If ``name`` is already registered.
-            Exception: If a batched parameter's first dim mismatches ``self.size``.
+            Exception: If a per-splat parameter's first dim mismatches ``self.size``.
         """
-        if name in self._batched_params | self._stable_params:
+        if name in self._per_splat_params | self._stable_params:
             raise KeyError(
                 f"Cannot register different parameters with same name: {name}."
             )
-        if batched:
-            if len(self._batched_params) == 0:
+        if per_splat:
+            if len(self._per_splat_params) == 0:
                 self.size = param.shape[0]
             elif self.size != param.shape[0]:
                 raise Exception(
-                    f"Registered batched parameters must all have the same shape in dim 0: {self.size}."
+                    f"Registered per-splat parameters must all have the same shape in dim 0: {self.size}."
                 )
-            self._batched_params.add(name)
+            self._per_splat_params.add(name)
         else:
             self._stable_params.add(name)
         if trainable:
@@ -676,26 +733,26 @@ class Primitive(nn.Module):
         """Update parameters with new tensors.
 
         Replaces parameters with new tensors. After update, validates that
-        all batched parameters have the same size in their first dimension.
+        all per-splat parameters have the same size in their first dimension.
 
         Args:
             updates: Dict mapping parameter names to new tensors.
 
         Raises:
             KeyError: If a parameter name is not found.
-            ValueError: If batched parameters have inconsistent first-dimension sizes.
+            ValueError: If per-splat parameters have inconsistent first-dimension sizes.
         """
         for name, tensor in updates.items():
-            if name not in self._batched_params and name not in self._stable_params:
+            if name not in self._per_splat_params and name not in self._stable_params:
                 raise KeyError(f"Unknown parameter: {name}")
-            if name in self._batched_params:
+            if name in self._per_splat_params:
                 param = nn.Parameter(tensor)
                 # self.register_parameter(name, param)
                 self.__setattr__(name, param)
             else:
                 self.__setattr__(name, param)  # self.register_buffer(name, tensor)
 
-        self._validate_batched_sizes()
+        self._validate_per_splat_sizes()
 
     @nomask
     @torch.no_grad()
@@ -721,7 +778,7 @@ class Primitive(nn.Module):
             raw = self._parameters.get(name)
             if raw is None:
                 raw = self._buffers.get(name)
-            if p_def.batched:
+            if p_def.per_splat:
                 size = raw.shape[0]
                 channels = raw.shape[1:] if raw.ndim > 1 else None
             else:
@@ -744,29 +801,29 @@ class Primitive(nn.Module):
         """Number of primitives in this object.
 
         Under an active ``masked`` context, returns the masked length so
-        callers that mix ``len(self)`` with batched-parameter accesses see
+        callers that mix ``len(self)`` with per-splat parameter accesses see
         consistent shapes.
         """
-        batched = self._dict_get("_batched_params", set())
-        if len(batched) == 0:
+        per_splat = self._dict_get("_per_splat_params", set())
+        if len(per_splat) == 0:
             return 0
         count = self._mask_stack.primitive_count
         if count is not None:
             return count
-        name = next(iter(batched))
-        return self._batched_param(name).shape[1]
+        name = next(iter(per_splat))
+        return self._per_splat_param(name).shape[1]
 
     @nomask
-    def _validate_batched_sizes(self):
-        """Ensure all batched parameters have the same first-dimension size."""
+    def _validate_per_splat_sizes(self):
+        """Ensure all per-splat parameters have the same first-dimension size."""
         sizes = set()
-        for name in self._batched_params:
-            param = self._raw_param(name)
+        for name in self._per_splat_params:
+            param = self.parameter(name, raw=True)
             sizes.add(param.shape[0])
         if len(sizes) > 1:
             raise ValueError(
-                f"Batched parameters have inconsistent sizes: {sizes}. "
-                f"All batched parameters must have the same size in dim 0."
+                f"Per-splat parameters have inconsistent sizes: {sizes}. "
+                f"All per-splat parameters must have the same size in dim 0."
             )
 
     def __getitem__(self, key: Bool[Tensor, N]) -> Primitive:
@@ -782,8 +839,8 @@ class Primitive(nn.Module):
             New Primitive with selected elements.
 
         Notes:
-            - Only applies to batched parameters (shape[0] == len(self)).
-            - Non-batched parameters are copied as-is.
+            - Only applies to per-splat parameters (shape[0] == len(self)).
+            - Global (stable) parameters are copied as-is.
         """
         new = self.copy()
 
@@ -791,7 +848,7 @@ class Primitive(nn.Module):
         new_state = {}
 
         for name, param in old_state.items():
-            if name in self._batched_params:
+            if name in self._per_splat_params:
                 new_state[name] = param[key].clone()
             else:
                 new_state[name] = param.clone()
@@ -833,7 +890,7 @@ class Primitive(nn.Module):
     @nomask
     @torch.no_grad()
     def filter(self, idx: Bool[Tensor, N]) -> Primitive:
-        """In-place index selection of batched elements.
+        """In-place index selection of per-splat elements.
 
         Filters primitive parameters to keep only elements matching ``idx``.
         Modifies the primitive in-place.
@@ -846,11 +903,11 @@ class Primitive(nn.Module):
                 same mask can also be applied to the optimizer state.
 
         Notes:
-            - Only applies to batched parameters (shape[0] == len(self)).
+            - Only applies to per-splat parameters (shape[0] == len(self)).
             - Used by refinement rules to cull primitives.
         """
         updates = dict()
-        for name, param in self.batched_parameters():
+        for name, param in self.per_splat_parameters():
             updates[name] = param[idx]
         self.update_parameters(updates)
         return self
@@ -860,12 +917,12 @@ class Primitive(nn.Module):
     def split(self, idx: Bool[Tensor, N]) -> Primitive:
         """Split instances at given indices"""
         updates = dict()
-        for name, param in self.batched_parameters():
+        for name, param in self.per_splat_parameters():
             updates[name] = self._splitters[name](self, name, param, idx)
         self.update_parameters(updates)
         return self
 
-    @with_batched_params
+    @with_sampling_batch
     def sample_rgb(
         self,
         co: Float[Tensor, "B Nc 2"],
@@ -893,7 +950,7 @@ class Primitive(nn.Module):
         """
         raise NotImplementedError()
 
-    @with_batched_params
+    @with_sampling_batch
     def sample_weights(
         self,
         co: Float[Tensor, "B Nc 2"],
@@ -932,7 +989,7 @@ class Primitive(nn.Module):
 
         Notes:
             - Returns zeros if len(self) == 0.
-            - Uses masked batched parameters if context is active.
+            - Uses masked per-splat parameters if context is active.
         """
         B, Nc, _ = co.shape
         if len(self) == 0:
@@ -962,18 +1019,18 @@ class Primitive(nn.Module):
     def append(self, other: Primitive, weight: float = 0.0) -> Primitive:
         """Concatenate another primitive in-place.
 
-        Appends batched parameters from other to self.
+        Appends per-splat parameters from other to self.
 
         Args:
             other: Primitive to concatenate.
-            weight: importance to other's non batched params. 0 = keep original, 1 = use new.
+            weight: importance to other's global params. 0 = keep original, 1 = use new.
 
         Notes:
-            - Only concatenates batched parameters (shape[0] == len(self)).
+            - Only concatenates per-splat parameters (shape[0] == len(self)).
             - Modifies self in-place.
         """
-        np2 = dict(other.batched_parameters())
-        for name, param in self.batched_parameters():
+        np2 = dict(other.per_splat_parameters())
+        for name, param in self.per_splat_parameters():
             self.__setattr__(name, torch.cat([param, np2[name]], dim=0))
         np2 = dict(other.stable_parameters())
         for name, param in self.stable_parameters():
@@ -988,7 +1045,7 @@ class Primitive(nn.Module):
             primitives: Primitives to append in order.
 
         Returns:
-            out: New primitive with all batched parameters concatenated.
+            out: New primitive with all per-splat parameters concatenated.
         """
         prim = cls()
         for p in primitives:
@@ -1005,7 +1062,7 @@ class Primitive(nn.Module):
         """
         groups = []
         params_dict = {
-            **dict(self.batched_parameters()),
+            **dict(self.per_splat_parameters()),
             **dict(self.stable_parameters()),
         }
         for name, param in params_dict.items():
@@ -1019,26 +1076,33 @@ class Primitive(nn.Module):
                 )
         return groups
 
-    def batched_parameters(self) -> ItemsView[str, Float[Tensor, "N ..."]]:
-        """Get parameters with batch dimension.
+    def per_splat_parameters(self, *, raw: bool = True) -> ItemsView[str, Tensor]:
+        """Get per-splat parameters.
+
+        Args:
+            raw: If True (default), return unmasked leaf parameters/buffers
+                ``(N, ...)`` for optimizer/filter/split. If False, return
+                the mask-gathered views ``(B, W, ...)``.
 
         Returns:
-            ItemsView of (name, param) for batched parameters.
+            ItemsView of (name, param) for per-splat parameters.
         """
-        # Raw nn.Module lookup: optimizer/filter/split need the leaf
-        # parameters/buffers, not the gathered views returned by __getattr__.
         return {
-            name: self._raw_param(name) for name in self._batched_params
+            name: self.parameter(name, raw=raw) for name in self._per_splat_params
         }.items()
 
-    def stable_parameters(self) -> ItemsView[str, Float[Tensor, "N ..."]]:
-        """Get non-batched (stable) parameters.
+    def stable_parameters(self, *, raw: bool = True) -> ItemsView[str, Tensor]:
+        """Get global (stable) parameters.
+
+        Args:
+            raw: Kept for symmetry with :meth:`per_splat_parameters`;
+                stable parameters are never mask-gathered.
 
         Returns:
             ItemsView of (name, param) for stable parameters.
         """
         return {
-            name: self._raw_param(name) for name in self._stable_params
+            name: self.parameter(name, raw=raw) for name in self._stable_params
         }.items()
 
     def named_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
@@ -1054,20 +1118,20 @@ class Primitive(nn.Module):
         }
         return grad.items()
 
-    def batched_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
-        """Get gradients with batch dimension.
+    def per_splat_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
+        """Get gradients of per-splat parameters.
 
         Returns:
-            ItemsView of (name, grad) for batched parameters with gradients.
+            ItemsView of (name, grad) for per-splat parameters with gradients.
 
         Notes:
-            - Only returns gradients for batched parameters.
+            - Only returns gradients for per-splat parameters.
             - Uses masked gradients if context is active.
             - Used by refinement rules.
         """
         grads = {}
-        for name in self._batched_params:
-            param = self._raw_param(name)
+        for name in self._per_splat_params:
+            param = self.parameter(name, raw=True)
             if param.grad is not None:
                 grad = param.grad
                 idx = self._mask_stack.indices
@@ -1077,13 +1141,13 @@ class Primitive(nn.Module):
         return grads.items()
 
     def stable_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
-        """Get gradients with batch dimension.
+        """Get gradients of stable parameters.
 
         Returns:
-            ItemsView of (name, grad) for batched parameters with gradients.
+            ItemsView of (name, grad) for stable parameters with gradients.
 
         Notes:
-            Only returns gradients for batched parameters.
+            Only returns gradients for stable parameters.
             Used by refinement rules.
         """
         grads = {
@@ -1211,7 +1275,7 @@ class Primitive(nn.Module):
             if meta == "_param_defs" and data is not None:
                 restored_pds = data
         restored_pds = {
-            name: ParamDef(**d)
+            name: ParamDef.from_dict(d)
             for name, d in restored_pds.items()
             if name in self._param_defs
         }

@@ -69,11 +69,11 @@ if seed is not None:
 # parameters fall back to the name-based default initializer.
 class ThetaZero(Initializer):
     def init_param(
-        self, name: str, param_shape: tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], per_splat: bool
     ) -> Float[Tensor, "N ..."] | Float[Tensor, "..."]:
         if any([c in name for c in ("theta", "angle")]):
             return torch.zeros(param_shape)
-        return super().init_param(name, param_shape, batched)
+        return super().init_param(name, param_shape, per_splat)
 
 
 def get_primitive():
@@ -87,7 +87,7 @@ def get_primitive():
             "thetas": ThetaZero(),
             "centroids": MappedInitializer(msk.blur(10)),
         },
-        param_defs={"thetas": ParamDef(batched=True, trainable=False)},
+        param_defs={"thetas": ParamDef(per_splat=True, trainable=False)},
     ).to(device)
     star = StarPrimitive(
         size=80,
@@ -96,7 +96,7 @@ def get_primitive():
             "thetas": ThetaZero(),
             "centroids": MappedInitializer(msk.blur(100) * 0.3 + 0.05),
         },
-        param_defs={"thetas": ParamDef(batched=True, trainable=False)},
+        param_defs={"thetas": ParamDef(per_splat=True, trainable=False)},
     ).to(device)
     multi = MultiPrimitive({"star": star, "radial": radial})
     return multi

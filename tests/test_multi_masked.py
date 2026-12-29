@@ -2,14 +2,14 @@
 
 ``MultiPrimitive.masked`` accepts a single boolean mask spanning every
 contained primitive in the order of ``self.primitives.values()``. Inside
-the context, accessing batched parameters of any contained primitive
+the context, accessing per-splat parameters of any contained primitive
 returns the masked slice; the slice boundaries are determined by each
 primitive's ``len()``. On exit, the previous mask (or none) is restored.
 
 These tests pin down that contract by exercising:
 
 * per-primitive slicing boundaries;
-* consistent masking across multiple batched parameters;
+* consistent masking across multiple per-splat parameters;
 * restoration of full-size access on context exit;
 * no leakage from an aborted context (exception path);
 * nested ``MultiPrimitive.masked`` composition with the inner mask
@@ -64,7 +64,7 @@ def test_masked_slices_per_primitive_in_concatenation_order(multi, device):
 
 
 def test_masked_returns_correct_subsets(multi, device):
-    """Inside the context, batched params return the kept rows."""
+    """Inside the context, per-splat params return the kept rows."""
     radial = multi["radial"]
     full_alphas = radial.alphas.detach().clone()
     mask = torch.tensor(
@@ -76,8 +76,8 @@ def test_masked_returns_correct_subsets(multi, device):
         assert torch.equal(radial.alphas, expected)
 
 
-def test_masked_applies_to_all_batched_params(multi, device):
-    """Every batched parameter of a contained primitive is masked consistently."""
+def test_masked_applies_to_all_per_splat_params(multi, device):
+    """Every per-splat parameter of a contained primitive is masked consistently."""
     radial = multi["radial"]
     cubic = multi["cubic"]
     mask = _mask_keep_odd(len(multi), device)
@@ -96,7 +96,7 @@ def test_masked_applies_to_all_batched_params(multi, device):
 
 
 def test_mask_state_restored_on_exit(multi, device):
-    """After the context, batched params see the unmasked tensor again."""
+    """After the context, per-splat params see the unmasked tensor again."""
     radial = multi["radial"]
     cubic = multi["cubic"]
     mask = torch.ones(len(multi), dtype=torch.bool, device=device)
@@ -181,7 +181,7 @@ def test_masked_preserves_grad_history(multi, device):
 
 
 def test_masked_full_true_is_identity(multi, device):
-    """An all-True mask of length len(multi) preserves all batched params."""
+    """An all-True mask of length len(multi) preserves all per-splat params."""
     radial = multi["radial"]
     cubic = multi["cubic"]
     full = torch.ones(len(multi), dtype=torch.bool, device=device)
@@ -211,7 +211,7 @@ def test_masked_ignores_extra_length(multi, device):
     ``mask[si:ei]``; surplus elements past the last primitive are never
     read and do not raise. (Under-length masks would produce a shorter
     slice for the last primitive and surface as a shape mismatch when
-    batched parameters are accessed inside the context.)
+    per-splat parameters are accessed inside the context.)
     """
     radial = multi["radial"]
     cubic = multi["cubic"]

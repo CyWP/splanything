@@ -27,7 +27,7 @@ class AttributeProximity(Regularizer):
           Extra entries in ``attr_names`` are ignored.
 
     Attributes:
-        attr_names: Names of batched primitive attributes to compare.
+        attr_names: Names of per-splat primitive attributes to compare.
         mode: ``"PUSH"`` (default), ``"ATTRACT"``, or ``"RATIO"``.
         ratio: Ratio value used by ``"RATIO"`` mode
             (``first == ratio * second``). Required in ``"RATIO"``
@@ -48,7 +48,7 @@ class AttributeProximity(Regularizer):
         """Initialize the regularizer.
 
         Args:
-            attr_names: Names of batched attributes to compare.
+            attr_names: Names of per-splat attributes to compare.
                 ``"RATIO"`` mode uses ``attr_names[0]`` and
                 ``attr_names[1]``; extra names are ignored.
             mode: ``"PUSH"`` (default) drives primitives apart;

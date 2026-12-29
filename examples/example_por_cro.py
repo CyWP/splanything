@@ -64,11 +64,11 @@ class ThetaSet(Initializer):
         self.val = val
 
     def init_param(
-        self, name: str, param_shape: tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], per_splat: bool
     ) -> Float[Tensor, "N ..."] | Float[Tensor, "..."]:
         if any([c in name for c in ("theta", "angle")]):
             return torch.full(param_shape, self.val)
-        return super().init_param(name, param_shape, batched)
+        return super().init_param(name, param_shape, per_splat)
 
 
 def get_primitive():

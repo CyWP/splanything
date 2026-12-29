@@ -58,7 +58,7 @@ class ThresholdGradFilter(FilterRule):
         Returns:
             Gradient magnitudes (N, ...).
         """
-        grad = getattr(primitive, self.attr_name).grad
+        grad = primitive.parameter(self.attr_name).grad
         return grad.abs()
 
     def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, N] | None:

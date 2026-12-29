@@ -21,25 +21,10 @@ class _UnbatchedPrimitive:
     """
 
     def __init__(self, primitive: Primitive):
-        object.__setattr__(self, "_primitive", primitive)
+        self._primitive = primitive
 
     def __getattr__(self, name: str) -> Any:
-        prim = self._primitive
-        value = getattr(prim, name)
-        per_splat = name in prim._dict_get("_batched_params", ()) or bool(
-            getattr(getattr(type(prim), name, None), "batched", False)
-        )
-        if not per_splat:
-            return value
-
-        def _unbatch(v):
-            if isinstance(v, Tensor) and v.ndim > 0 and v.shape[0] == 1:
-                return v[0]
-            if isinstance(v, (tuple, list)):
-                return type(v)(_unbatch(x) for x in v)
-            return v
-
-        return _unbatch(value)
+        return self._primitive.unbatched_attr(name)
 
 
 class Splitter:

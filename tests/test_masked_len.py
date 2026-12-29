@@ -1,9 +1,9 @@
 """Tests for ``len(primitive)`` under an active ``masked`` context.
 
-``Primitive.__len__`` reads a batched parameter through the same
-``_batched_param`` path used by ``__getattr__``, so it honours an
+``Primitive.__len__`` reads a per-splat parameter through the same
+``_per_splat_param`` path used by ``__getattr__``, so it honours an
 active ``masked`` context. ``len(self)`` therefore returns the masked
-length inside a ``masked`` block, consistent with batched-parameter
+length inside a ``masked`` block, consistent with per-splat parameter
 accesses (``self.alphas`` etc.), and any ``cached_property`` deriving a
 shape from ``len(self)`` stays
 aligned with tensor parameters (``self.thetas`` -> ``R``).
@@ -44,7 +44,7 @@ def test_len_adapts_to_single_primitive_mask(device):
         assert len(p) == 5
 
 
-def test_len_consistent_with_batched_param_inside_mask(device):
+def test_len_consistent_with_per_splat_param_inside_mask(device):
     p = RadialFreqPrimitive(size=10).to(device)
     m = _keep_odd(10, device)
     with p.masked(m):

@@ -45,7 +45,7 @@ class MappedInitializer(Initializer):
         self._feats_cache = {}
 
     def init_param(
-        self, name: str, param_shape: tuple[int], batched: bool
+        self, name: str, param_shape: tuple[int], per_splat: bool
     ) -> Float[Tensor, "Size ..."]:
         """Initialize a parameter tensor.
 
@@ -58,13 +58,13 @@ class MappedInitializer(Initializer):
         Args:
             name: Parameter name.
             param_shape: Shape of the parameter tensor.
-            batched: Whether the parameter has a batch dimension.
+            per_splat: Whether the parameter has a per-primitive first dimension.
 
         Returns:
             Initialized tensor.
         """
-        if not batched:
-            return self.initializer.init_param(name, param_shape, batched)
+        if not per_splat:
+            return self.initializer.init_param(name, param_shape, per_splat)
         if name == self.coordinate_key:
             assert param_shape == (param_shape[0], 2), (
                 f"The coordinate key '{name}' must represent 2D Coordinates."
@@ -73,7 +73,7 @@ class MappedInitializer(Initializer):
             self._sampled_cache = self.map.mask_sample(co)
             self.process_feats_cache()
             return co
-        feat = self.initializer.init_param(name, param_shape, batched)
+        feat = self.initializer.init_param(name, param_shape, per_splat)
         if self._sampled_cache is None:
             self._feats_cache[name] = feat
             return feat

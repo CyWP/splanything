@@ -19,7 +19,7 @@ class AttributeAttractor(Regularizer):
     position per primitive. The user provides target points ``f`` (M, 2)
     and a mapping ``attrs`` of additional attribute names to target values
     (channel-dim scalar or tensor; tensors are unsqueezed on dim 0 to
-    broadcast against the batched primitive parameter).
+    broadcast against the per-splat primitive parameter).
 
     For each primitive, the Euclidean distance from its coordinate to ``f``
     is aggregated via ``MIN``/``MIN_K``/``MEAN``/``MAX``/``MAX_K`` and
@@ -65,9 +65,9 @@ class AttributeAttractor(Regularizer):
 
         Args:
             f: Target points (M, 2) in normalised pixel-centre coordinates.
-            coord_attr: Name of the batched coordinate attribute (default
+            coord_attr: Name of the per-splat coordinate attribute (default
                 ``"centroids"``).
-            attrs: Dict mapping each batched attribute name to its target
+            attrs: Dict mapping each per-splat attribute name to its target
                 (scalar or tensor on the channel dim; tensors are
                 unsqueezed on dim 0 for broadcasting).
             mode: Force interpretation -- ``ATTRACT``/``PUSH``/``NEITHER``.

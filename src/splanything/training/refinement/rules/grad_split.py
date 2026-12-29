@@ -20,7 +20,7 @@ class GradSplit(SplitRule):
         threshold: Split threshold on the aggregated gradient.
         attr_names: Attribute(s) whose gradient is evaluated (default ``"alphas"``).
             A single string or a list of strings. When ``None``, aggregates
-            gradients from all batched parameters.
+            gradients from all per-splat parameters.
         interval: Fire every N invocations.
     """
 
@@ -35,7 +35,7 @@ class GradSplit(SplitRule):
         Args:
             threshold: Split threshold on the aggregated gradient.
             attr_names: Attribute name(s) whose gradients are aggregated;
-                ``None`` aggregates all batched parameter gradients.
+                ``None`` aggregates all per-splat parameter gradients.
             interval: Fire every N invocations of ``__call__``.
         """
         super().__init__(interval=interval)
@@ -59,7 +59,7 @@ class GradSplit(SplitRule):
                 (len(primitive),), device=primitive.device, dtype=primitive.dtype
             )
             for name in self.attr_names:
-                param = getattr(primitive, name)
+                param = primitive.parameter(name)
                 if param.grad is None:
                     continue
                 g = param.grad.abs()
@@ -77,7 +77,7 @@ class GradSplit(SplitRule):
         grad_mag = torch.zeros(
             (len(primitive),), device=areas.device, dtype=areas.dtype
         )
-        for named, grad in primitive.batched_grads():
+        for named, grad in primitive.per_splat_grads():
             g = grad.abs()
             if len(g.shape) > 1:
                 g = g.sum(dim=tuple(range(1, len(g.shape))))

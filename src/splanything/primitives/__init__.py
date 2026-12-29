@@ -1,8 +1,8 @@
 """Primitive classes for splatting.
 
 Exposes:
-    - Primitive, ParamDef, primitive_property, with_batched_params,
-      with_batched_result, nomask
+    - Primitive, ParamDef, primitive_property, with_sampling_batch,
+      with_sampling_batch_result, nomask
     - MaskFrame, MaskStack: implicit mask frame state
     - Concrete primitive classes and the initializers/splitters subpackages
 
@@ -16,8 +16,8 @@ from .base import (
     Primitive,
     nomask,
     primitive_property,
-    with_batched_params,
-    with_batched_result,
+    with_sampling_batch,
+    with_sampling_batch_result,
 )
 from .cubic_fan import CubicFanPrimitive
 from .gaussian import GaussianPrimitive
@@ -44,6 +44,6 @@ __all__ = [
     "nomask",
     "primitive_property",
     "splitters",
-    "with_batched_params",
-    "with_batched_result",
+    "with_sampling_batch",
+    "with_sampling_batch_result",
 ]

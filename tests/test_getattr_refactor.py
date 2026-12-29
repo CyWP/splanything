@@ -17,7 +17,7 @@ from splanything.primitives import (
 from splanything.rendering.rasterizers.weighted import WeightedRasterizer
 
 
-def test_getattr_resolves_batched_params_and_falls_through_to_nn_module():
+def test_getattr_resolves_per_splat_params_and_falls_through_to_nn_module():
     p = GaussianPrimitive(size=6)
     assert hasattr(p, "centroids")
     assert hasattr(p, "ref_axis")
@@ -25,24 +25,24 @@ def test_getattr_resolves_batched_params_and_falls_through_to_nn_module():
     with pytest.raises(AttributeError):
         _ = p.does_not_exist
     with pytest.raises(AttributeError):
-        p._batched_param("does_not_exist")
+        p.parameter("does_not_exist")
 
     mask = torch.tensor([1, 0, 1, 0, 1, 0], dtype=torch.bool)
     with p.masked(mask):
         assert p.centroids.shape == (1, 3, 2)
-        assert p._raw_param("centroids").shape == (6, 2)
+        assert p.parameter("centroids", raw=True).shape == (6, 2)
     assert p.centroids.shape == (1, 6, 2)
 
 
 def test_internal_parameter_and_grad_access_returns_leaf_tensors():
     p = GaussianPrimitive(size=5)
     raw = dict(p.named_parameters())
-    assert dict(p.batched_parameters())["centroids"] is raw["centroids"]
-    assert dict(p.stable_parameters())["ref_axis"] is p._raw_param("ref_axis")
+    assert dict(p.per_splat_parameters())["centroids"] is raw["centroids"]
+    assert dict(p.stable_parameters())["ref_axis"] is p.parameter("ref_axis", raw=True)
 
     out = WeightedRasterizer()(p.forward(torch.rand(1, 4, 2)))
     out.square().mean().backward()
-    grads = dict(p.batched_grads())
+    grads = dict(p.per_splat_grads())
     assert "centroids" in grads
     torch.testing.assert_close(grads["centroids"], raw["centroids"].grad)
 
@@ -53,11 +53,11 @@ def test_state_dict_deepcopy_and_nomask_with_getattr():
     loaded = GaussianPrimitive(size=5)
     loaded.load_state_dict(state)
     torch.testing.assert_close(
-        loaded._raw_param("centroids"), p._raw_param("centroids")
+        loaded.parameter("centroids", raw=True), p.parameter("centroids", raw=True)
     )
 
     cloned = copy.deepcopy(p)
-    torch.testing.assert_close(cloned._raw_param("centroids"), p._raw_param("centroids"))
+    torch.testing.assert_close(cloned.parameter("centroids", raw=True), p.parameter("centroids", raw=True))
 
     p.adjust_to_canvas(120, 80)
     assert p._aspect_ratio.item() == pytest.approx(1.5)
@@ -73,7 +73,7 @@ def test_primitive_property_and_multi_child_access_with_getattr():
         assert c.adjusted_coords.shape == (1, 2, 2)
 
     class _Probe(GaussianPrimitive):
-        @primitive_property(batched=True, cached=True)
+        @primitive_property(per_splat=True, cached=True)
         def double_alphas(self):
             return self.alphas * 2
 

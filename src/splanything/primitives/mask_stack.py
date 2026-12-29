@@ -1,4 +1,4 @@
-"""Mask frame stack for implicit batched-parameter masking."""
+"""Mask frame stack for implicit per-splat parameter masking."""
 
 from __future__ import annotations
 
@@ -20,13 +20,13 @@ class MaskFrame:
     """One active ``masked`` context.
 
     Attributes:
-        mask: Composed keep-mask over raw batched parameters.
+        mask: Composed keep-mask over raw per-splat parameters.
         indices: Packed raw-parameter indices; padded lanes are ignored
             via ``valid``.
         valid: Which entries of ``indices`` are real.
         batched: Whether this frame carries a leading batch dimension,
             making gathered parameters ``(B, W, ...)`` instead of ``(W, ...)``.
-        raw_size: Raw batched first-dimension length at the first gather of
+        raw_size: Raw per-splat first-dimension length at the first gather of
             this frame; extended if rows are appended inside the context.
         gather_cache: Gathered parameter tensors keyed by parameter name.
     """

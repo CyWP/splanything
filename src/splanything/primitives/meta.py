@@ -16,7 +16,7 @@ from .base import (
     SampleProcessor,
     nomask,
     primitive_property,
-    with_batched_params,
+    with_sampling_batch,
 )
 from .splitters.base import Splitter
 
@@ -163,7 +163,7 @@ class MetaPrimitive(Primitive):
         self.add_parameter(
             "rgb_axis",
             torch.tensor([1 / 3**0.5] * 3),
-            batched=False,
+            per_splat=False,
             trainable=False,
         )
 
@@ -187,7 +187,7 @@ class MetaPrimitive(Primitive):
         """Meta splitter applied to every parameter."""
         return MetaSplitter()
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def transforms(self) -> Float[Tensor, "B N 2 2"]:
         """Per-splat affine transform matrices: rotation x scale."""
         c = torch.cos(self.thetas)
@@ -205,24 +205,24 @@ class MetaPrimitive(Primitive):
             dim=-2,
         )
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def transforms_components(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"], Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """The four transform matrix entries per splat as separate tensors."""
         t = self.transforms
         return (t[..., 0, 0], t[..., 0, 1], t[..., 1, 0], t[..., 1, 1])
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def transforms_determinants(self) -> Float[Tensor, "B N"]:
         """Determinant of each transform matrix."""
         a, b, c, d = self.transforms_components
         return a * d - b * c
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def transforms_determinants_inverse(self) -> Float[Tensor, "B N"]:
         """Reciprocal of each transform determinant."""
         return 1 / self.transforms_determinants
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def transforms_inverse(self) -> Float[Tensor, "B N 2 2"]:
         """Inverse transform matrices mapping world coordinates to local frames."""
         a, b, c, d = self.transforms_components
@@ -232,12 +232,12 @@ class MetaPrimitive(Primitive):
             [r1, r2], dim=-2
         )
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def areas(self) -> Float[Tensor, "B N"]:
         """Approximate splat areas: ``scales_1 * scales_2``."""
         return self.scales_1 * self.scales_2
 
-    @primitive_property(batched=True, cached=True)
+    @primitive_property(per_splat=True, cached=True)
     def scales(self) -> tuple[Float[Tensor, "B N"], Float[Tensor, "B N"]]:
         """Pair ``(scales_1, scales_2)`` of per-splat scales."""
         return (self.scales_1, self.scales_2)
@@ -329,7 +329,7 @@ class MetaPrimitive(Primitive):
             return param[meta_idx]
         return param[meta_row, meta_idx]
 
-    @with_batched_params
+    @with_sampling_batch
     def _sample_child_rgb(
         self,
         co: Float[Tensor, "M 2"],
@@ -373,7 +373,7 @@ class MetaPrimitive(Primitive):
         rgb_out = rgb_rot * scale[:, None, None] + 0.5
         return rgb_out
 
-    @with_batched_params
+    @with_sampling_batch
     def _sample_child_weights(
         self,
         co: Float[Tensor, "M 2"],
