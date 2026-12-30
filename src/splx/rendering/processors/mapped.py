@@ -1,4 +1,4 @@
-"""Splimage-mask-modulated weight processor."""
+"""ImageTensor-mask-modulated weight processor."""
 
 from __future__ import annotations
 
@@ -7,21 +7,21 @@ from collections.abc import Callable
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from .base import SampleOutput, SampleProcessor
 
 
 class MappedSampleProcessor(SampleProcessor):
-    """Scales weights by per-primitive lookups of a Splimage map.
+    """Scales weights by per-primitive lookups of a ImageTensor map.
 
-    Samples a Splimage map at each primitive's coordinates (attribute
+    Samples a ImageTensor map at each primitive's coordinates (attribute
     selectable) and multiplies the sample weights by the sampled values.
     """
 
     def __init__(
         self,
         processor: SampleProcessor,
-        proc_map: Splimage,
+        proc_map: ImageTensor,
         proc_fn: Callable[[SampleOutput, Primitive, Float[Tensor, Np]], SampleOutput] | None = None,
         coords_attr: str = "adjusted_coords",
     ):
@@ -29,7 +29,7 @@ class MappedSampleProcessor(SampleProcessor):
 
         Args:
             processor: Upstream processor applied before this one.
-            proc_map: Splimage map sampled at the primitive coordinates.
+            proc_map: ImageTensor map sampled at the primitive coordinates.
             proc_fn: Optional custom (sample, primitive, sampled_vals) ->
                 SampleOutput; defaults to multiplying weights by the
                 sampled values.

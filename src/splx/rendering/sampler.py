@@ -13,7 +13,8 @@ from torch import Tensor
 if TYPE_CHECKING:
     from ..primitives import Primitive
 from ..utils.hilbert import hilbert_order
-from ..utils.img import ImgUtils, Splimage
+from ..utils.img import ImageTensor, ImgUtils, Padding, Size
+from .patch_spec import PatchSpec
 from .rasterizers.base import Rasterizer
 from .rasterizers.weighted import WeightedRasterizer
 
@@ -65,7 +66,7 @@ class Sampler:
         patch_size: int = 32,
         max_batch: int | None = None,
         rasterizer: Rasterizer | None = None,
-        padding: tuple[int, int, int, int] = (0, 0, 0, 0),
+        padding: Padding | tuple[int, int, int, int] = Padding(),
         low_vram: bool = False,
         device: torch.device = torch.device("cpu"),
         hilbert: bool = False,
@@ -91,12 +92,12 @@ class Sampler:
         self.max_batch = max_batch
         self.low_vram = low_vram
         self.hilbert = hilbert
-        self.set_patch_size(patch_size, padding)
+        self.padding = Padding.from_any(padding)
+        self.set_patch_size(patch_size, self.padding)
         self.rasterizer = WeightedRasterizer() if rasterizer is None else rasterizer
-        self.padding = padding
 
     def set_patch_size(
-        self, patch_size: int, padding: tuple[int, int, int, int] = (0, 0, 0, 0)
+        self, patch_size: int, padding: Padding | tuple[int, int, int, int] = Padding()
     ):
         """Set the patch size and rebuild the patch coordinate grids.
 
@@ -105,17 +106,15 @@ class Sampler:
             padding: Padding as (top, bottom, left, right) applied
                 before patching.
         """
+        pad = Padding.from_any(padding)
         self.patch_size = patch_size
-        self.co_patches, self.co_centers = ImgUtils.get_patches(
-            self.H, self.W, device=self.device, patch_size=patch_size, padding=padding
+        self.patch_spec = PatchSpec(
+            Size(self.H, self.W), patch_size=patch_size, padding=pad
         )
-        t, b, l, r = padding
-        ph, pw = self.H + t + b, self.W + l + r
-        if patch_size > max(ph, pw):
-            self._grid_ny, self._grid_nx = 1, 1
-        else:
-            self._grid_ny = (ph + patch_size - 1) // patch_size
-            self._grid_nx = (pw + patch_size - 1) // patch_size
+        self.co_patches, self.co_centers = ImgUtils.get_patches(
+            self.H, self.W, device=self.device, patch_size=patch_size, padding=pad
+        )
+        self._grid_ny, self._grid_nx = self.patch_spec.grid_size
         self._order = (
             hilbert_order(self._grid_ny, self._grid_nx).tolist()
             if self.hilbert
@@ -140,14 +139,15 @@ class Sampler:
         self.W = W
         self.set_patch_size(self.patch_size, self.padding)
 
-    def set_padding(self, padding: tuple[int, int, int, int]):
+    def set_padding(self, padding: Padding | tuple[int, int, int, int]):
         """Change the padding and rebuild the patch coordinate grids.
 
         Args:
             padding: Padding as (top, bottom, left, right).
         """
-        self.set_patch_size(self.patch_size, padding)
-        self.padding = padding
+        pad = Padding.from_any(padding)
+        self.set_patch_size(self.patch_size, pad)
+        self.padding = pad
 
     def to(self, device: torch.device) -> Sampler:
         """Move patch coordinate tensors to a device.
@@ -174,8 +174,7 @@ class Sampler:
         Returns:
             Tuple (H, W) with padding added.
         """
-        t, b, l, r = self.padding
-        return self.H + t + b, self.W + l + r
+        return tuple(self.patch_spec.padded_size)
 
     @property
     def num_patches(self) -> int:
@@ -358,8 +357,8 @@ class Sampler:
         p: Primitive,
         max_batch: int | None = None,
         low_vram: bool | None = None,
-    ) -> Splimage:
-        """Rasterize the primitive and wrap the result in a Splimage.
+    ) -> ImageTensor:
+        """Rasterize the primitive and wrap the result in a ImageTensor.
 
         Args:
             p: Primitive to render.
@@ -367,9 +366,12 @@ class Sampler:
             low_vram: Optional one-shot override of ``self.low_vram``.
 
         Returns:
-            Splimage of the rendered image.
+            ImageTensor of the rendered image.
         """
-        return Splimage(self.rasterize(p, max_batch=max_batch, low_vram=low_vram))
+        return ImageTensor(
+            self.rasterize(p, max_batch=max_batch, low_vram=low_vram),
+            padding=self.padding,
+        )
 
     @classmethod
     def train_sampler(
@@ -379,7 +381,7 @@ class Sampler:
         patch_size: int = 32,
         max_batch: int | None = None,
         rasterizer: Rasterizer | None = None,
-        padding: tuple[int, int, int, int] = (0, 0, 0, 0),
+        padding: Padding | tuple[int, int, int, int] = Padding(),
         device: torch.device = torch.device("cpu"),
         hilbert: bool = False,
     ) -> Sampler:

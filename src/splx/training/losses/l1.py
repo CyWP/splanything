@@ -6,7 +6,7 @@ import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from .base import Loss
 
 
@@ -20,8 +20,8 @@ class L1Loss(Loss):
 
     def __init__(
         self,
-        target: Splimage,
-        weight_map: Splimage | None = None,
+        target: ImageTensor,
+        weight_map: ImageTensor | None = None,
         reduction: Literal["mean", "sum", "none"] = "mean",
     ):
         """Initialize the loss.

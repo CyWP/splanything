@@ -7,7 +7,7 @@ from jaxtyping import Bool, Float
 from torch import Tensor
 
 from ....primitives.base import Primitive
-from ....utils.img import Splimage
+from ....utils.img import ImageTensor
 from ..base import FilterRule, RefinementRule
 
 
@@ -31,7 +31,7 @@ class MapFilter(FilterRule):
 
     def __init__(
         self,
-        map: Splimage,
+        map: ImageTensor,
         coords_attr: str = "adjusted_coords",
         interval: int = 1,
     ):

@@ -9,7 +9,7 @@ from jaxtyping import Bool, Float
 from torch import Tensor
 
 from ....primitives.base import Primitive
-from ....utils.img import Splimage
+from ....utils.img import ImageTensor
 from ..base import FilterRule, RefinementRule, SplitRule
 
 
@@ -50,7 +50,7 @@ class PrimitiveFloor(SplitRule):
         self,
         min_length: int,
         strategy: Literal["stochastic", "map", "map_stochastic", "rule"] = "stochastic",
-        map: Splimage | None = None,
+        map: ImageTensor | None = None,
         rule: FilterRule | None = None,
         descending: bool = False,
         coords_attr: str = "adjusted_coords",

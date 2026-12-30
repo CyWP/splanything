@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from ..sample_output import SampleOutput
 from .base import SampleProcessor
 
@@ -18,21 +18,21 @@ class MultiSampleProcessor(SampleProcessor):
     """Blends multiple sample processors with per-coordinate weights.
 
     Each processor's output RGB and weights are weighted either by a
-    scalar or by per-coordinate weights sampled from a Splimage mask at
+    scalar or by per-coordinate weights sampled from a ImageTensor mask at
     the sample coordinates, then summed (optionally normalized by the
     weight sum).
     """
 
     def __init__(
         self,
-        processors: list[tuple[SampleProcessor, float | Splimage]],
+        processors: list[tuple[SampleProcessor, float | ImageTensor]],
         normalize_weights: bool = False,
     ):
         """Initialize the processor.
 
         Args:
             processors: List of (processor, weight) pairs; weight is a
-                float or a Splimage mask sampled at the sample coordinates.
+                float or a ImageTensor mask sampled at the sample coordinates.
             normalize_weights: If True, divide the blended outputs by the
                 summed weights per coordinate.
         """
@@ -65,7 +65,7 @@ class MultiSampleProcessor(SampleProcessor):
             )
         for proc, w in zip(self._processors, self._weights):
             processed = proc(sample, primitive)
-            if isinstance(w, Splimage):
+            if isinstance(w, ImageTensor):
                 weight = (
                     w.mask_sample(sample.co.reshape(B * Nc, 2))
                     .squeeze(0)

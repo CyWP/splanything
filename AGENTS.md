@@ -65,7 +65,7 @@ splx/
 │       │       ├── attr_proximity.py
 │       │       └── attr_range.py
 │       ├── utils/         # Utilities
-│       │   └── img.py      # ImgUtils + Splimage image wrapper
+│       │   └── img/        # ImgUtils, ImageTensor, ConvKernel, and named geometry types
 │       └── __init__.py
 ├── examples/               # Full usage scripts
 ├── assets/                 # Images used by examples/tests
@@ -85,7 +85,7 @@ splx/
 - **Callbacks**: Loop management, checkpoints, previews, logging
 - **Refinement Rules**: Adaptive optimization (`FilterRule`/`SplitRule` subclasses such as `ThresholdFilter`, `GradSplit`, `IsoSplit`, `BoundsFilter`)
 - **Regularizers**: Attribute-based parameter regularization (`AttributeProximity`, `AttributeRange`, `AttributeMap`, `AttributeAttractor`)
-- **Utilities**: `Splimage` cached image wrapper, `ImgUtils` image ops, optimizer wrapper
+- **Utilities**: `ImageTensor` cached image wrapper (alias `Splimage`), `ImgUtils` image ops, named types (`Padding`, `Size`, `Scale`, `Offset`, `ImageState`, mode enums), optimizer wrapper
 
 ## Goals
 
@@ -110,19 +110,19 @@ splx/
   from splx.training import Trainer, OptimizerWrapper
   from splx.rendering import Sampler
   from splx.training.losses import L2Loss
-  from splx.utils.img import ImgUtils, Splimage
+  from splx.utils.img import ImgUtils, ImageTensor  # Splimage alias kept for compatibility
   ```
 - Top-level `splx.__init__.py` exposes only the subpackages (`primitives`, `rendering`, `training`) plus `ImgUtils`; import classes from their subpackage modules
 
 ### Images
-- `Splimage` (in `utils/img.py`) is the canonical image wrapper: BCHW torch tensor in [0, 1], lazy conversion to numpy/PIL/mask, cached and invalidated on mutation
+- `ImageTensor` (in `utils/img/image.py`; `Splimage` is a backwards-compatible alias) is the canonical image wrapper: BCHW torch tensor in [0, 1], lazy conversion to numpy/PIL/mask, cached and invalidated on mutation. Named geometry types live in `utils/img/types.py`: `Padding` `(top, bottom, left, right)`, `Size` `(H, W)`, `Scale` `(vertical, horizontal)`, `Offset` `(y, x)`, `PadMode`, `MaskMode`, `ConvolvePadMode`, `DistanceMode`, `Axis`, plus `ImageState`. `ConvKernel` (in `utils/img/conv.py`) wraps a `(C_out, C_in/groups, H, W)` kernel with `depth`/`H`/`W`/`size` properties and factories (`gaussian`, `sobel_x`/`sobel_y`/`sobel` with configurable `kernel_size` and optional Gaussian `sigma`, `box`)
 - `ImgUtils` provides static image ops (`extract_image_patches`, `assemble_patches`, `get_patches`, `gen_px_coords`, ...)
-- `MapFilter` / `MapSplit` expect `Splimage` instances, not raw tensors
+- `MapFilter` / `MapSplit` expect `ImageTensor` instances, not raw tensors
 
 ### Training
 - `Trainer` takes `name`, `primitive`, `sampler`, `optimizer`, `losses`, `callbacks`, `base_folder`, optional `scheduler`
 - `losses` is a `Dict[str, Tuple[Loss, float]]` mapping a name to `(loss_fn, weight)`; every entry must be a `Loss` instance
-- Each loss owns its own reference target (`Splimage`) and is called on the rendered BCHW output only: `loss_fn(last_output)` — the trainer holds no target
+- Each loss owns its own reference target (`ImageTensor`) and is called on the rendered BCHW output only: `loss_fn(last_output)` — the trainer holds no target
 - `exec_epoch` renders the full image once (`sampler.rasterize`), computes losses, one backward pass, then the optimizer step
 - `OptimizerWrapper(primitive, OptimizerClass, **kwargs)` wraps a torch optimizer; `filter`/`split` keep its state aligned with the primitive
 - Saves trainer state, primitive state, and logs at end of training
@@ -131,9 +131,10 @@ splx/
 - Regularizers are attached to a primitive via `primitive.add_regularizer(name, regularizer, weight=...)` (`AttributeProximity`, `AttributeRange`, `AttributeMap`, `AttributeAttractor`)
 
 ### Rendering
-- `Sampler` (in `rendering/sampler.py`) renders a primitive over a patch grid: `rasterize()` returns a BCHW tensor, `render()` returns a `Splimage`
+- `Sampler` (in `rendering/sampler.py`) renders a primitive over a patch grid: `rasterize()` returns a BCHW tensor, `render()` returns an `ImageTensor`
 - Requires `H`, `W`, `patch_size` for rendering at a specified resolution
 - `Sampler.train_sampler(...)` is a factory classmethod building a sampler for training-time rendering (`low_vram` forced off)
+- `PatchSpec` (in `rendering/patch_spec.py`) holds patch-grid geometry (`size`, `patch_size`, `padding`) shared by `Sampler`
 
 ### Callbacks
 - Base `Callback` ABC: subclasses define `_stages` (class attribute) and implement `run(trainer, stage)`; `__call__` dispatches only when the stage is in `_stages`
@@ -162,4 +163,4 @@ python -m build
 ## Corrections & preferences
 - **Never overwrite originals:** Don't overwrite user's source files (e.g. images in `~/Pictures`) when saving processed output; write to a new file in the target folder. _Why:_ clobbered the original `usa_aus.png`; user had to restore it from a backup. (2026-11-04)
 - **Use the 3dml env:** Run Python with `~/.micromamba/envs/3dml/bin/python` (micromamba env `3dml`), not `uv run`, `python`, or system `python3`. _Why:_ `uv run` started creating a `.venv` in the repo, which the user rejected. (2026-11-04)
-- **`Splimage.stochastic_sample(H, W)` argument order:** takes `(H, W)` — height first; user-facing "1920x1080" means W=1920, H=1080. _Why:_ passed transposed `(1920, 1080)` and got a portrait image. (2026-11-04)
+- **`ImageTensor.stochastic_sample(H, W)` argument order:** takes `(H, W)` — height first; user-facing "1920x1080" means W=1920, H=1080 (a `Size(H, W)` is also accepted). _Why:_ passed transposed `(1920, 1080)` and got a portrait image. (2026-11-04)

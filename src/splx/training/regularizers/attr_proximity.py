@@ -7,7 +7,7 @@ from jaxtyping import Float
 from torch import Tensor
 
 from ...primitives.base import Primitive
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from .base import Regularizer
 
 
@@ -43,7 +43,7 @@ class AttributeProximity(Regularizer):
         attr_names: list[str],
         mode: Literal["ATTRACT", "PUSH", "RATIO"] = "PUSH",
         ratio: float | None = None,
-        weight_map: Splimage | None = None,
+        weight_map: ImageTensor | None = None,
     ):
         """Initialize the regularizer.
 

@@ -8,7 +8,7 @@ from jaxtyping import Float
 from torch import Tensor
 
 from ...primitives.base import Primitive
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from .base import Regularizer
 
 
@@ -59,7 +59,7 @@ class AttributeAttractor(Regularizer):
         agg: Literal["MIN", "MIN_K", "MEAN", "MAX", "MAX_K"] = "MIN",
         k: int = 1,
         force_fn: Callable[[Float[Tensor, "N"]], Float[Tensor, "N"]] | None = None,
-        weight_map: Splimage | None = None,
+        weight_map: ImageTensor | None = None,
     ):
         """Initialize the attractor regularizer.
 

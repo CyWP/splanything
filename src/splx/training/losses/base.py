@@ -5,7 +5,7 @@ from typing import Literal
 from jaxtyping import Float
 from torch import Tensor, nn
 
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 
 
 class Loss(nn.Module):
@@ -19,7 +19,7 @@ class Loss(nn.Module):
     class makes no assumptions about or provisions for a target.
 
     Attributes:
-        weight_map (Optional[Splimage]): Spatial weight map resized to
+        weight_map (Optional[ImageTensor]): Spatial weight map resized to
             match the loss map before multiplication.
         reduction (str): Reduction applied after weighting —
             ``"mean"``, ``"sum"``, or ``"none"``.
@@ -35,13 +35,13 @@ class Loss(nn.Module):
 
     def __init__(
         self,
-        weight_map: Splimage | None = None,
+        weight_map: ImageTensor | None = None,
         reduction: Literal["mean", "sum", "none"] = "mean",
     ):
         """Initialize the loss.
 
         Args:
-            weight_map: Optional spatial map (Splimage) resized to the
+            weight_map: Optional spatial map (ImageTensor) resized to the
                 loss map's spatial dimensions before element-wise
                 multiplication. Not premultiplied by any scalar weight.
             reduction: How to reduce the weighted loss map —

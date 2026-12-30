@@ -10,7 +10,7 @@ import torch
 from PIL import Image
 
 from ...rendering.sampler import Sampler
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from ..stages import EPOCH_END
 from ..trainer import Trainer
 from .base import Callback
@@ -40,7 +40,7 @@ class PreviewWindow(Callback):
         max_batch: int | None = None,
         low_vram: bool | None = None,
         save_folder: Path | None = None,
-        reference_image: Splimage | None = None,
+        reference_image: ImageTensor | None = None,
     ):
         """Initialize preview window callback.
 
@@ -89,7 +89,7 @@ class PreviewWindow(Callback):
         if trainer.epoch % self.frequency != 0:
             return
         with torch.no_grad():
-            img = Splimage(
+            img = ImageTensor(
                 trainer.last_image(
                     max_batch=self.max_batch,
                     low_vram=self.low_vram,

@@ -5,7 +5,7 @@ from jaxtyping import Float
 from torch import Tensor, nn
 
 from ...primitives.base import Primitive
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 
 
 class Regularizer(nn.Module):
@@ -34,7 +34,7 @@ class Regularizer(nn.Module):
 
     def __init__(
         self,
-        weight_map: Splimage | None = None,
+        weight_map: ImageTensor | None = None,
         coords_attr: str = "adjusted_coords",
     ):
         """Initialize the regularizer.
@@ -75,7 +75,7 @@ class Regularizer(nn.Module):
         self,
         primitive: Primitive,
         co: Float[Tensor, "N 2"] | None = None,
-        weight_map: Splimage | None = None,
+        weight_map: ImageTensor | None = None,
         **kwargs,
     ) -> Float[Tensor, ""]:
         """Compute the regularization, optionally weighted by ``weight_map``.

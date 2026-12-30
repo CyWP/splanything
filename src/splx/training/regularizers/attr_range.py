@@ -6,7 +6,7 @@ from jaxtyping import Float
 from torch import Tensor
 
 from ...primitives.base import Primitive
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from .base import Regularizer
 
 
@@ -39,7 +39,7 @@ class AttributeRange(Regularizer):
         min: float | Float[Tensor, "..."] | None = None,
         max: float | Float[Tensor, "..."] | None = None,
         target: float | Float[Tensor, "..."] | None = None,
-        weight_map: Splimage | None = None,
+        weight_map: ImageTensor | None = None,
     ):
         """Initialize the regularizer.
 

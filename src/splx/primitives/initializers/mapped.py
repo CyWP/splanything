@@ -6,12 +6,12 @@ import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from .base import Initializer
 
 
 class MappedInitializer(Initializer):
-    """Initializer placing parameters according to a Splimage map.
+    """Initializer placing parameters according to a ImageTensor map.
 
     The coordinate parameter is sampled as (noisy) pixel positions of the
     map; other parameters are initialized normally and then combined with
@@ -20,7 +20,7 @@ class MappedInitializer(Initializer):
 
     def __init__(
         self,
-        map: Splimage,
+        map: ImageTensor,
         coordinate_key: str = "centroids",
         initializer: Initializer | None = None,
         apply_func: Callable[[str, Float[Tensor, "N"], Float[Tensor, "N ..."]], Float[Tensor, "N ..."]] | None = None,
@@ -28,7 +28,7 @@ class MappedInitializer(Initializer):
         """Initialize the initializer.
 
         Args:
-            map: Splimage mask sampled at the generated coordinates.
+            map: ImageTensor mask sampled at the generated coordinates.
             coordinate_key: Name of the coordinate parameter (e.g.
                 "centroids") that receives sampled coordinates.
             initializer: Fallback initializer for other parameters;

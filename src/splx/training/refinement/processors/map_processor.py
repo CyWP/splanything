@@ -6,7 +6,7 @@ from jaxtyping import Float
 from torch import Tensor
 
 from ....primitives.base import Primitive
-from ....utils.img import Splimage
+from ....utils.img import ImageTensor
 from ..base import CriterionProcessor, RefinementRule
 
 
@@ -31,7 +31,7 @@ class MapCriterionProcessor(CriterionProcessor):
 
     def __init__(
         self,
-        map: Splimage,
+        map: ImageTensor,
         coords_attr: str = "adjusted_coords",
         proc_fn: Callable[[Float[Tensor, "N ..."]], Float[Tensor, "N ..."]]
         | None = None,

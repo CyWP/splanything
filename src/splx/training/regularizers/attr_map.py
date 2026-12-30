@@ -5,7 +5,7 @@ from jaxtyping import Float
 from torch import Tensor
 
 from ...primitives.base import Primitive
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from .base import Regularizer
 
 
@@ -22,7 +22,7 @@ class AttributeMap(Regularizer):
     multi-channel attributes the map's channel count must match.
 
     Attributes:
-        map: Splimage whose values serve as per-primitive targets.
+        map: ImageTensor whose values serve as per-primitive targets.
         attr: Name of the per-splat primitive attribute to regularize.
         coord_attr: Name of the per-splat coordinate attribute used to
             sample ``map`` (default ``"centroids"``).
@@ -34,15 +34,15 @@ class AttributeMap(Regularizer):
 
     def __init__(
         self,
-        map: Splimage,
+        map: ImageTensor,
         attr: str,
         coord_attr: str = "centroids",
-        weight_map: Splimage | None = None,
+        weight_map: ImageTensor | None = None,
     ):
         """Initialize the regularizer.
 
         Args:
-            map: Splimage whose sampled values are the per-primitive
+            map: ImageTensor whose sampled values are the per-primitive
                 targets.  Sampled at the primitive's ``coord_attr``.
             attr: Name of the per-splat attribute to compare against the
                 sampled map.

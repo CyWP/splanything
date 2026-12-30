@@ -12,7 +12,7 @@ from torch import Tensor
 
 from ..primitives.base import Primitive
 from ..rendering.sampler import Sampler
-from ..utils.img import Splimage
+from ..utils.img import ImageTensor
 from .losses.base import Loss
 from .optimizer import OptimizerWrapper
 from .stages import (
@@ -373,7 +373,7 @@ class Trainer:
         low_vram: bool | None = None,
         sampler: Sampler | None = None,
         force_grad: bool = False,
-    ) -> Splimage:
+    ) -> ImageTensor:
         """Get the last rendered image, optionally recomputing it.
 
         Args:
@@ -386,7 +386,7 @@ class Trainer:
                 graph.
 
         Returns:
-            Rendered image Splimage object.
+            Rendered image ImageTensor object.
         """
         lv = self.low_vram if low_vram is None else low_vram
         if (

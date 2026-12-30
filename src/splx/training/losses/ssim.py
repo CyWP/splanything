@@ -5,7 +5,7 @@ from typing import Literal
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import ImgUtils, Splimage
+from ...utils.img import ImgUtils, ImageTensor
 from .base import Loss
 
 
@@ -27,8 +27,8 @@ class SSIMLoss(Loss):
 
     def __init__(
         self,
-        target: Splimage,
-        weight_map: Splimage | None = None,
+        target: ImageTensor,
+        weight_map: ImageTensor | None = None,
         reduction: Literal["mean", "sum", "none"] = "mean",
         kernel_size: int = 11,
         sigma: float = 1.5,

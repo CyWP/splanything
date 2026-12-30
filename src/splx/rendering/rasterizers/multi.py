@@ -5,7 +5,7 @@ import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import Splimage
+from ...utils.img import ImageTensor
 from ..sample_output import SampleOutput
 from .base import Rasterizer
 
@@ -14,20 +14,20 @@ class MultiRasterizer(Rasterizer):
     """Blends multiple rasterizers with per-coordinate weights.
 
     Each sub-rasterizer's RGBA output is weighted either by a scalar or
-    by per-coordinate weights sampled from a Splimage mask at the sample
+    by per-coordinate weights sampled from a ImageTensor mask at the sample
     coordinates, then summed (optionally normalized by the weight sum).
     """
 
     def __init__(
         self,
-        rasterizers: list[tuple[Rasterizer, float | Splimage]],
+        rasterizers: list[tuple[Rasterizer, float | ImageTensor]],
         normalize_weights: bool = False,
     ):
         """Initialize the rasterizer.
 
         Args:
             rasterizers: List of (rasterizer, weight) pairs; weight is a
-                float or a Splimage mask sampled at the sample coordinates.
+                float or a ImageTensor mask sampled at the sample coordinates.
             normalize_weights: If True, divide the blended output by the
                 summed weights per coordinate.
         """
@@ -55,7 +55,7 @@ class MultiRasterizer(Rasterizer):
             )
         for r, w in zip(self._rasterizers, self._weights):
             rasterized = r(sample)
-            if isinstance(w, Splimage):
+            if isinstance(w, ImageTensor):
                 weight = (
                     w.mask_sample(sample.co.reshape(B * Nc, 2))
                     .squeeze(0)
