@@ -3,8 +3,7 @@
 These paths were untested (and unreachable through the standard training
 loop), so several NameError/shape bugs survived unnoticed:
 
-* ``GaussianSplitter.split_vals`` used undefined names (``p``, ``param_split``).
-* ``FlexibleInitializer.init_param`` referenced ``func`` instead of ``self.func``.
+* ``GaussianSplitter`` previously used undefined names (``p``, ``param_split``).
 * ``MappedSampleProcessor.process_map`` passed undefined ``distances`` to a
   custom ``proc_fn``; ``process`` also never dropped the batch dim of
   ``mask_sample`` output.
@@ -22,7 +21,6 @@ import pytest
 import torch
 
 from splx.primitives import GaussianPrimitive, RadialFreqPrimitive
-from splx.primitives.initializers.flex import FlexibleInitializer
 from splx.primitives.meta import MetaPrimitive
 from splx.rendering.processors.flex import FlexibleSampleProcessor
 from splx.rendering.processors.mapped import MappedSampleProcessor
@@ -82,26 +80,6 @@ def test_meta_splitter_uses_1d_view(device):
         longest, scales_1_before[idx] / 2, scales_1_before[idx]
     )
     assert torch.allclose(p.scales_1[0][:6], expected)
-
-
-# --------------------------------------------------------------------------- #
-# FlexibleInitializer
-# --------------------------------------------------------------------------- #
-
-
-def test_flexible_initializer_uses_wrapped_callable():
-    """``FlexibleInitializer`` must delegate to its callable (not crash on
-    an undefined ``func``)."""
-    calls = []
-
-    def make(name, shape):
-        calls.append((name, tuple(shape)))
-        return torch.full(shape, 0.5)
-
-    p = RadialFreqPrimitive(size=3, initializers=FlexibleInitializer(make))
-    assert ("alphas", (3,)) in calls
-    assert torch.allclose(p.alphas, torch.full((3,), 0.5))
-    assert torch.allclose(p.centroids, torch.full((3, 2), 0.5))
 
 
 # --------------------------------------------------------------------------- #

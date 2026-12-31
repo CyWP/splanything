@@ -7,6 +7,15 @@ from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
 from .base import ParamDef, Primitive, primitive_property
+from .initializers.base import (
+    InitCtx,
+    Initializer,
+    init_param,
+    rand_alphas,
+    rand_angles,
+    rand_scales,
+    rand_uniform,
+)
 from .splitters.base import SplitCtx, Splitter, split_param, split_prop
 
 
@@ -46,6 +55,31 @@ class CubicFanSplitter(Splitter):
         return new, new
 
 
+class CubicFanInitializer(Initializer):
+    """Initializer for cubic fan primitives."""
+
+    @init_param
+    def thetas(self, ctx: InitCtx): return rand_angles(ctx, "thetas")
+
+    @init_param
+    def range_1(self, ctx: InitCtx): return rand_scales(ctx, "range_1")
+
+    @init_param
+    def range_2(self, ctx: InitCtx): return rand_scales(ctx, "range_2")
+
+    @init_param
+    def color_1(self, ctx: InitCtx): return rand_uniform(ctx, "color_1")
+
+    @init_param
+    def color_2(self, ctx: InitCtx): return rand_uniform(ctx, "color_2")
+
+    @init_param
+    def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
+
+    @init_param
+    def ref_axis(self, ctx: InitCtx): return torch.tensor([-1.0, 0.0])
+
+
 class CubicFanPrimitive(Primitive):
     """Oriented two-color gradient fan.
 
@@ -81,6 +115,11 @@ class CubicFanPrimitive(Primitive):
             alphas=ParamDef(True, True, None),
             ref_axis=ParamDef(False, False, (2,)),
         )
+
+    @property
+    def default_initializer(self) -> Initializer:
+        """Default initializer: ``CubicFanInitializer``."""
+        return CubicFanInitializer()
 
     @property
     def default_splitter(self) -> Splitter:

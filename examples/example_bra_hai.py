@@ -34,7 +34,7 @@ from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
 from splx.primitives import (
     CubicFanPrimitive,
 )
-from splx.primitives.initializers import MappedInitializer
+from splx.primitives.cubic_fan import CubicFanInitializer
 from splx.rendering import SampleOutput, Sampler
 from splx.rendering.processors import (
     ColorSkewSampleProcessor,
@@ -143,15 +143,13 @@ def vortex_turns():
 
 def get_primitive():
     # Cubic-fan splats seeded inside the subject regions: the
-    # MappedInitializer samples each centroid from the subject density
-    # (dilated a little, like por_cro), so all fans start on the
-    # subjects — nothing is initialized in the far field.
+    # The initializer treats the subject density as a sampling distribution,
+    # so all fans start on the subjects — nothing is initialized in the far
+    # field. Its sampled values at the centroids are available as ctx.sampled.
     msk = load_masks()
     cubic = CubicFanPrimitive(
         size=30,
-        initializers={
-            "centroids": MappedInitializer(subject_density(msk).expand(60) + 1e-3),
-        },
+        initializer=CubicFanInitializer(map=subject_density(msk).expand(60) + 1e-3),
     ).to(device)
     return cubic
 

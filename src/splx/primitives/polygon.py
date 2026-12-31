@@ -9,6 +9,31 @@ from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
 from .base import ParamDef, Primitive, primitive_property
+from .initializers.base import (
+    InitCtx,
+    Initializer,
+    init_param,
+    rand_alphas,
+    rand_angles,
+    rand_scales,
+    rand_uniform,
+)
+
+
+class PolygonInitializer(Initializer):
+    """Initializer for polygon primitives."""
+
+    @init_param
+    def thetas(self, ctx: InitCtx): return rand_angles(ctx, "thetas")
+
+    @init_param
+    def sigma(self, ctx: InitCtx): return rand_scales(ctx, "sigma")
+
+    @init_param
+    def color(self, ctx: InitCtx): return rand_uniform(ctx, "color")
+
+    @init_param
+    def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
 
 
 class PolygonPrimitive(Primitive):
@@ -65,6 +90,11 @@ class PolygonPrimitive(Primitive):
             raise ValueError(f"n_sides must be >= 3 for a polygon, got {n_sides}.")
         self._n_sides = n_sides
         super().__init__(size=size, **kwargs)
+
+    @property
+    def default_initializer(self) -> Initializer:
+        """Default initializer: ``PolygonInitializer``."""
+        return PolygonInitializer()
 
     @property
     def default_params(self) -> dict[str, ParamDef]:

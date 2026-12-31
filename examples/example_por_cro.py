@@ -3,15 +3,13 @@ import math
 from pathlib import Path
 
 import torch
-from jaxtyping import Float
-from torch import Tensor
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
 
 from splx.primitives import (
     CubicFanPrimitive,
 )
-from splx.primitives.initializers import Initializer, MappedInitializer
+from splx.primitives.cubic_fan import CubicFanInitializer
 from splx.rendering import SampleOutput, Sampler
 from splx.rendering.processors import (
     ColorSkewSampleProcessor,
@@ -57,32 +55,16 @@ if seed is not None:
     torch.manual_seed(seed)
 
 
-# Custom initializer: pin every theta (fan rotation) to one value; all other
-# parameters fall back to the name-based default initializer.
-class ThetaSet(Initializer):
-    def __init__(self, val: float):
-        self.val = val
-
-    def init_param(
-        self, name: str, param_shape: tuple[int], per_splat: bool
-    ) -> Float[Tensor, "N ..."] | Float[Tensor, "..."]:
-        if any([c in name for c in ("theta", "angle")]):
-            return torch.full(param_shape, self.val)
-        return super().init_param(name, param_shape, per_splat)
-
-
 def get_primitive():
-    # Cubic-fan splats seeded inside the masked flag region: the
-    # MappedInitializer samples each centroid from the (slightly lifted)
-    # mask density, so all splats start on the flag.
+    # Cubic-fan splats seeded inside the masked flag region: the initializer
+    # samples each centroid from the (slightly lifted) mask density, so all
+    # splats start on the flag.
     msk = Splimage("../assets/por_cro_masked.png", mask_mode="A", as_mask=True).to(
         device
     )
     cubic = CubicFanPrimitive(
         size=20,
-        initializers={
-            "centroids": MappedInitializer(msk.expand(200) + 1e-3),
-        },
+        initializer=CubicFanInitializer(map=msk.expand(200) + 1e-3),
     ).to(device)
     return cubic
 

@@ -9,6 +9,34 @@ from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
 from .base import ParamDef, Primitive, primitive_property
+from .initializers.base import (
+    InitCtx,
+    Initializer,
+    init_param,
+    rand_alphas,
+    rand_angles,
+    rand_scales,
+    rand_uniform,
+)
+
+
+class StarInitializer(Initializer):
+    """Initializer for star primitives."""
+
+    @init_param
+    def thetas(self, ctx: InitCtx): return rand_angles(ctx, "thetas")
+
+    @init_param
+    def range_1(self, ctx: InitCtx): return rand_scales(ctx, "range_1")
+
+    @init_param
+    def range_2(self, ctx: InitCtx): return rand_scales(ctx, "range_2")
+
+    @init_param
+    def color(self, ctx: InitCtx): return rand_uniform(ctx, "color")
+
+    @init_param
+    def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
 
 
 class StarPrimitive(Primitive):
@@ -49,6 +77,11 @@ class StarPrimitive(Primitive):
         """
         self._n_axes = n_axes
         super().__init__(size=size, **kwargs)
+
+    @property
+    def default_initializer(self) -> Initializer:
+        """Default initializer: ``StarInitializer``."""
+        return StarInitializer()
 
     @property
     def default_params(self) -> dict[str, ParamDef]:

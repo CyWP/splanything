@@ -9,8 +9,6 @@ import argparse
 from pathlib import Path
 
 import torch
-from jaxtyping import Float
-from torch import Tensor
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
 
@@ -20,7 +18,8 @@ from splx.primitives import (
     RadialFreqPrimitive,
     StarPrimitive,
 )
-from splx.primitives.initializers import Initializer, MappedInitializer
+from splx.primitives.radial_freq import RadialFreqInitializer
+from splx.primitives.star import StarInitializer
 from splx.rendering import SampleOutput, Sampler
 from splx.rendering.processors import (
     ColorSkewSampleProcessor,
@@ -65,37 +64,24 @@ if seed is not None:
     torch.manual_seed(seed)
 
 
-# Custom initializer: pin every theta (rotation) to zero; all other
-# parameters fall back to the name-based default initializer.
-class ThetaZero(Initializer):
-    def init_param(
-        self, name: str, param_shape: tuple[int], per_splat: bool
-    ) -> Float[Tensor, "N ..."] | Float[Tensor, "..."]:
-        if any([c in name for c in ("theta", "angle")]):
-            return torch.zeros(param_shape)
-        return super().init_param(name, param_shape, per_splat)
-
-
 def get_primitive():
     # Two primitive families sharing the flag mask: radial-frequency rays
     # seeded by the blurred mask, stars seeded more diffusely. Thetas are
     # frozen via ParamDef so only the remaining parameters train.
     msk = Splimage("../assets/bra_nor_masked.png", mask_mode="A", as_mask=True)
+    radial_init = RadialFreqInitializer(map=msk.blur(10))
+    radial_init.register_param("thetas", lambda ctx: torch.zeros(ctx.shape("thetas")))
     radial = RadialFreqPrimitive(
         size=50,
-        initializers={
-            "thetas": ThetaZero(),
-            "centroids": MappedInitializer(msk.blur(10)),
-        },
+        initializer=radial_init,
         param_defs={"thetas": ParamDef(per_splat=True, trainable=False)},
     ).to(device)
+    star_init = StarInitializer(map=msk.blur(100) * 0.3 + 0.05)
+    star_init.register_param("thetas", lambda ctx: torch.zeros(ctx.shape("thetas")))
     star = StarPrimitive(
         size=80,
         n_axes=2,
-        initializers={
-            "thetas": ThetaZero(),
-            "centroids": MappedInitializer(msk.blur(100) * 0.3 + 0.05),
-        },
+        initializer=star_init,
         param_defs={"thetas": ParamDef(per_splat=True, trainable=False)},
     ).to(device)
     multi = MultiPrimitive({"star": star, "radial": radial})

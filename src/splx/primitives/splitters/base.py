@@ -15,12 +15,7 @@ if TYPE_CHECKING:
 
 
 class _UnbatchedPrimitive:
-    """1D per-splat view of a ``Primitive`` for splitters.
-
-    Splitters always operate on the full primitive set with 1D parameters,
-    so ``Splitter.__call__`` passes this proxy in ``SplitCtx`` instead of
-    leaking the leading sampling axis into every splitter implementation.
-    """
+    """1D per-splat view of a ``Primitive`` for splitters."""
 
     def __init__(self, primitive: Primitive):
         self._primitive = primitive
@@ -89,12 +84,12 @@ def _split_decorator(kind: str) -> Callable[..., Any]:
 
 
 def split_prop(func=None, key: str | None = None, *, name: str | None = None) -> Any:
-    """Declare a precomputation function cached for one splitting pass.
+    """Declare a precomputation cached for one splitting pass.
 
     Usable as ``@split_prop``, ``@split_prop()``, ``@split_prop("key")`` or
     ``@split_prop(key="key")``; the key defaults to the method name. Decorated
     methods take ``(self, ctx: SplitCtx)`` and return any value, accessible as
-    ``self.<key>``. They are never used directly as parameter split functions.
+    ``self.<key>``.
     """
     return _split_decorator("prop")(func, key, name=name)
 
@@ -105,8 +100,7 @@ def split_param(func=None, key: str | None = None, *, name: str | None = None) -
     Usable as ``@split_param``, ``@split_param()``, ``@split_param("name")``
     or ``@split_param(key="name")``; the key defaults to the method name.
     Decorated methods take ``(self, ctx: SplitCtx)`` and must return
-    ``(vals_1, vals_2)`` for the named parameter. Parameters without a
-    registered split function are split by copying.
+    ``(vals_1, vals_2)`` for the named parameter.
     """
     return _split_decorator("param")(func, key, name=name)
 
@@ -134,13 +128,14 @@ class Splitter:
     per-parameter child values with :func:`split_param`; instances can add or
     override either via :meth:`register_prop` / :meth:`register_param`. All
     functions see the full ``SplitCtx`` and their results are cached for one
-    splitting pass. No parameter names are assumed by this base class.
+    splitting pass. Parameters without a split function are copied unchanged.
     """
 
     def __init__(self):
         self._prop_overrides: dict[str, Callable[[SplitCtx], Any]] = {}
         self._param_overrides: dict[
-            str, Callable[[SplitCtx], tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]]
+            str,
+            Callable[[SplitCtx], tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]],
         ] = {}
         self._ctx: SplitCtx | None = None
 
@@ -183,7 +178,8 @@ class Splitter:
             raise RuntimeError("Split functions are only available during a split pass.")
         cache_key = (kind, key)
         if cache_key not in ctx.cache:
-            overrides = self._prop_overrides if kind == "prop" else self._param_overrides
+            key_name = "_prop_overrides" if kind == "prop" else "_param_overrides"
+            overrides = self.__dict__.get(key_name, {})
             func = overrides.get(key)
             if func is not None:
                 ctx.cache[cache_key] = func(ctx)
@@ -208,7 +204,7 @@ class Splitter:
         mask: Bool[Tensor, "N"],
         params: dict[str, Float[Tensor, "N ..."]],
     ) -> dict[str, Float[Tensor, "N+N_split ..."]]:
-        """Split selected instances in one pass, copying unspecified parameters.
+        """Split selected instances in one pass.
 
         Args:
             primitive: Primitive being split.

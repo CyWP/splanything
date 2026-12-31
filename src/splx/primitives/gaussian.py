@@ -6,6 +6,15 @@ from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
 from .base import ParamDef, Primitive, primitive_property
+from .initializers.base import (
+    InitCtx,
+    Initializer,
+    init_param,
+    rand_alphas,
+    rand_angles,
+    rand_scales,
+    rand_uniform,
+)
 from .splitters.base import SplitCtx, Splitter, split_param, split_prop
 
 
@@ -45,6 +54,28 @@ class GaussianSplitter(Splitter):
         return new, new
 
 
+class GaussianInitializer(Initializer):
+    """Initializer for Gaussian primitives."""
+
+    @init_param
+    def thetas(self, ctx: InitCtx): return rand_angles(ctx, "thetas")
+
+    @init_param
+    def sigma_1(self, ctx: InitCtx): return rand_scales(ctx, "sigma_1")
+
+    @init_param
+    def sigma_2(self, ctx: InitCtx): return rand_scales(ctx, "sigma_2")
+
+    @init_param
+    def color(self, ctx: InitCtx): return rand_uniform(ctx, "color")
+
+    @init_param
+    def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
+
+    @init_param
+    def ref_axis(self, ctx: InitCtx): return torch.tensor([-1.0, 0.0])
+
+
 class GaussianPrimitive(Primitive):
     """Anisotropic 2D Gaussian splat with a constant per-splat color.
 
@@ -77,6 +108,11 @@ class GaussianPrimitive(Primitive):
             alphas=ParamDef(True, True, None),
             ref_axis=ParamDef(False, False, (2,)),
         )
+
+    @property
+    def default_initializer(self) -> Initializer:
+        """Default initializer: ``GaussianInitializer``."""
+        return GaussianInitializer()
 
     @property
     def default_splitter(self) -> Splitter:

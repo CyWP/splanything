@@ -9,7 +9,7 @@ from splx.primitives.splitters.base import SplitCtx, Splitter, split_param, spli
 
 
 def test_default_splitter_copies_every_parameter():
-    """Unregistered parameters are copied unchanged, no name heuristics."""
+    """Parameters without a split function are copied unchanged."""
     p = GaussianPrimitive(size=4, splitter=Splitter())
     before = {name: param.detach().clone() for name, param in p.per_splat_parameters()}
     idx = torch.tensor([True, False, True, False])

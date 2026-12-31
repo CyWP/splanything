@@ -6,7 +6,7 @@ from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
 
 from splx.primitives import PolygonPrimitive
-from splx.primitives.initializers import MappedInitializer
+from splx.primitives.polygon import PolygonInitializer
 from splx.rendering import SampleOutput, Sampler
 from splx.rendering.processors import (
     ColorSkewSampleProcessor,
@@ -55,9 +55,7 @@ def get_primitive():
     cubic = PolygonPrimitive(
         size=50,
         n_sides=3,
-        initializers={
-            "centroids": MappedInitializer(msk.blur(100)),
-        },
+        initializer=PolygonInitializer(map=msk.blur(100)),
     ).to(device)
     return cubic
 

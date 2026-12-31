@@ -212,7 +212,7 @@ class Primitive(nn.Module):
 
     Construction:
         Concrete subclasses declare ``default_params`` (name -> ParamDef)
-        and optionally ``default_initializers``/``default_splitter``; the
+        and optionally ``default_initializer``/``default_splitter``; the
         base ``__init__`` registers and initializes each parameter.
         ``Primitive.cat`` and ``append`` combine primitives.
 
@@ -230,7 +230,7 @@ class Primitive(nn.Module):
     def __init__(
         self,
         size: int = 1,
-        initializers: dict[str, Initializer] | Initializer | None = None,
+        initializer: Initializer | None = None,
         splitter: Splitter | None = None,
         param_defs: dict[str, ParamDef] | None = None,
         filter_rules: list[FilterRule] | None = None,
@@ -241,8 +241,7 @@ class Primitive(nn.Module):
         """
         Args:
             size: Number of splat instances (rows of every per-splat parameter).
-            initializers: Per-parameter Initializer overrides; a single
-                Initializer applies to every parameter.
+            initializer: Initializer overriding ``default_initializer``.
             splitter: Splitter overriding ``default_splitter``.
             param_defs: ParamDef overrides merged over ``default_params``.
             filter_rules: Filter rules attached at construction.
@@ -282,8 +281,8 @@ class Primitive(nn.Module):
         if regularizers is not None:
             for name, (r, weight) in regularizers.items():
                 self.add_regularizer(name, r, weight)
-        self._register_initializers(initializers)
-        self._register_params(self._initializers, param_defs)
+        self._register_initializer(initializer)
+        self._register_params(param_defs)
         self._register_splitter(splitter)
 
     @property
@@ -296,56 +295,32 @@ class Primitive(nn.Module):
         raise NotImplementedError()
 
     @property
-    def default_initializers(self) -> dict[str, Initializer] | Initializer:
-        """Per-parameter initializer overrides; empty dict falls back to ``Initializer()``."""
-        return {}
+    def default_initializer(self) -> Initializer:
+        """Initializer for this primitive; defaults to ``Initializer()``."""
+        return Initializer()
 
     @property
     def default_splitter(self) -> Splitter:
         """Splitter for this primitive; defaults to ``Splitter()``."""
         return Splitter()
 
-    def _register_initializers(
-        self, overrides: dict[str, Initializer] | Initializer | None = None
-    ):
-        if isinstance(overrides, Initializer):
-            self._initializers = {
-                name: overrides for name in self.default_params.keys()
-            }
-            return
-        o_i = {} if overrides is None else overrides
-        if isinstance(self.default_initializers, Initializer):
-            i = self.default_initializers
-            inits = {name: i for name in self.default_params.keys()}
-            self._initializers = {**inits, **o_i}
-            return
-        i = Initializer()
-        inits = {name: i for name in self.default_params.keys()}
-        self._initializers = {
-            **inits,
-            **self.default_initializers,
-            **o_i,
-        }
+    def _register_initializer(self, override: Initializer | None = None):
+        self._initializer = self.default_initializer if override is None else override
 
     def _register_splitter(self, override: Splitter | None = None):
         self._splitter = self.default_splitter if override is None else override
 
-    def _register_params(
-        self,
-        initializers: dict[str, Initializer],
-        overrides: dict[str, ParamDef] | None = None,
-    ):
+    def _register_params(self, overrides: dict[str, ParamDef] | None = None):
         params = (
             self.default_params
             if overrides is None
             else {**self.default_params, **overrides}
         )
+        values = self._initializer(self.size, params)
         for name, p_def in params.items():
             self.add_parameter(
                 name,
-                initializers[name](
-                    name, self.size if p_def.per_splat else 0, p_def.channels
-                ),
+                values[name],
                 per_splat=p_def.per_splat,
                 trainable=p_def.trainable,
                 lr_modifier=p_def.lr_mod,
@@ -751,35 +726,19 @@ class Primitive(nn.Module):
 
     @nomask
     @torch.no_grad()
-    def update_params(self, initializers: Initializer | dict[str, Initializer]):
-        """Re-initialize parameter values using the given initializers.
+    def update_params(self, initializer: Initializer | None = None):
+        """Re-initialize parameter values using one initializer.
 
         Args:
-            initializers: A single ``Initializer`` applied to all params,
-                or a dict mapping param names to per-param initializers.
-
-        Raises:
-            KeyError: If a named parameter does not exist.
+            initializer: Initializer to use; defaults to ``self._initializer``.
         """
-        if isinstance(initializers, Initializer):
-            inits = {name: initializers for name in self._param_defs}
-        else:
-            inits = initializers
-
-        for name, init in inits.items():
-            if name not in self._param_defs:
-                raise KeyError(f"Unknown parameter: {name}")
-            p_def = self._param_defs[name]
+        init = self._initializer if initializer is None else initializer
+        values = init(self.size, self._param_defs)
+        for name, value in values.items():
             raw = self._parameters.get(name)
             if raw is None:
                 raw = self._buffers.get(name)
-            if p_def.per_splat:
-                size = raw.shape[0]
-                channels = raw.shape[1:] if raw.ndim > 1 else None
-            else:
-                size = 0
-                channels = raw.shape if raw.ndim > 0 else None
-            raw.copy_(init(name, size, channels))
+            raw.copy_(value)
 
     @nomask
     def state_dict(self, *args, **kwargs) -> dict[str, Any]:

@@ -7,31 +7,40 @@ from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
 from .base import ParamDef, Primitive, primitive_property
-from .initializers.base import Initializer
+from .initializers.base import (
+    InitCtx,
+    Initializer,
+    init_param,
+    rand_alphas,
+    rand_angles,
+    rand_scales,
+    rand_uniform,
+)
 
 
 class RadialFreqInitializer(Initializer):
-    """Initializer sampling ``freq`` and ``floor`` for radial frequency splats."""
+    """Initializer for radial-frequency splats."""
 
-    def init_param(
-        self, name: str, param_shape: tuple[int], per_splat: bool
-    ) -> Float[Tensor, "N ..."]:
-        """Initialize a parameter tensor.
+    @init_param
+    def thetas(self, ctx: InitCtx): return rand_angles(ctx, "thetas")
 
-        Args:
-            name: Parameter name.
-            param_shape: Shape of the parameter tensor.
-            per_splat: Whether the parameter has a per-primitive first dimension.
+    @init_param
+    def sigma(self, ctx: InitCtx): return rand_scales(ctx, "sigma")
 
-        Returns:
-            Initialized tensor; ``freq`` is scaled by pi, ``floor`` is
-            standard normal; other names fall back to ``Initializer``.
-        """
-        if name == "freq":
-            return (torch.randn(param_shape)) * torch.pi
-        if name == "floor":
-            return torch.randn(param_shape)
-        return super().init_param(name, param_shape, per_splat)
+    @init_param
+    def floor(self, ctx: InitCtx): return torch.randn(ctx.shape("floor"))
+
+    @init_param
+    def freq(self, ctx: InitCtx): return torch.randn(ctx.shape("freq")) * torch.pi
+
+    @init_param
+    def color_1(self, ctx: InitCtx): return rand_uniform(ctx, "color_1")
+
+    @init_param
+    def color_2(self, ctx: InitCtx): return rand_uniform(ctx, "color_2")
+
+    @init_param
+    def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
 
 
 class RadialFreqPrimitive(Primitive):
@@ -73,8 +82,8 @@ class RadialFreqPrimitive(Primitive):
         )
 
     @property
-    def default_initializers(self) -> dict[str, Initializer] | Initializer:
-        """Default initializer: ``RadialFreqInitializer`` for all parameters."""
+    def default_initializer(self) -> Initializer:
+        """Default initializer: ``RadialFreqInitializer``."""
         return RadialFreqInitializer()
 
     @primitive_property(per_splat=True, cached=True)

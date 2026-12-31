@@ -1,7 +1,5 @@
 """Initializers for primitive parameter tensors."""
 
-from .base import Initializer
-from .flex import FlexibleInitializer
-from .mapped import MappedInitializer
+from .base import InitCtx, Initializer, init_param, init_prop
 
-__all__ = ["FlexibleInitializer", "Initializer", "MappedInitializer"]
+__all__ = ["InitCtx", "Initializer", "init_param", "init_prop"]

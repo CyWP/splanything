@@ -18,12 +18,19 @@ from .base import (
     primitive_property,
     with_sampling_batch,
 )
+from .initializers.base import (
+    InitCtx,
+    Initializer,
+    init_param,
+    rand_alphas,
+    rand_angles,
+    rand_scales,
+)
 from .splitters.base import SplitCtx, Splitter, split_param, split_prop
 
 if TYPE_CHECKING:
     from ..training.refinement.base import FilterRule, SplitRule
     from ..training.regularizers.base import Regularizer
-    from .initializers.base import Initializer
 
 _logger = logging.getLogger(__name__)
 
@@ -73,6 +80,28 @@ class MetaSplitter(Splitter):
         return new, new
 
 
+class MetaInitializer(Initializer):
+    """Initializer for meta splats."""
+
+    @init_param
+    def thetas(self, ctx: InitCtx): return rand_angles(ctx, "thetas")
+
+    @init_param
+    def scales_1(self, ctx: InitCtx): return rand_scales(ctx, "scales_1")
+
+    @init_param
+    def scales_2(self, ctx: InitCtx): return rand_scales(ctx, "scales_2")
+
+    @init_param
+    def color_thetas(self, ctx: InitCtx): return rand_angles(ctx, "color_thetas")
+
+    @init_param
+    def color_scales(self, ctx: InitCtx): return rand_scales(ctx, "color_scales")
+
+    @init_param
+    def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
+
+
 class MetaPrimitive(Primitive):
     """Per-splat transforms and color/alpha modulation over a child primitive.
 
@@ -102,7 +131,7 @@ class MetaPrimitive(Primitive):
         self,
         primitive: Primitive,
         size: int = 1,
-        initializers: dict[str, Initializer] | Initializer | None = None,
+        initializer: Initializer | None = None,
         splitter: Splitter | None = None,
         param_defs: dict[str, ParamDef] | None = None,
         filter_rules: list[FilterRule] | None = None,
@@ -119,7 +148,7 @@ class MetaPrimitive(Primitive):
         Args:
             primitive: Child primitive to transform.
             size: Number of meta splats.
-            initializers: Per-parameter Initializer overrides.
+            initializer: Initializer overriding ``default_initializer``.
             splitter: Splitter overriding ``default_splitter``.
             param_defs: ParamDef overrides merged over ``default_params``.
             filter_rules: Filter rules attached at construction.
@@ -138,7 +167,7 @@ class MetaPrimitive(Primitive):
         self._modify_alphas = modify_alphas
         super().__init__(
             size=size,
-            initializers=initializers,
+            initializer=initializer,
             splitter=splitter,
             param_defs=param_defs,
             filter_rules=filter_rules,
@@ -170,6 +199,11 @@ class MetaPrimitive(Primitive):
             color_scales=ParamDef(True, mc, None),
             alphas=ParamDef(True, True, None),
         )
+
+    @property
+    def default_initializer(self) -> Initializer:
+        """Default initializer: ``MetaInitializer``."""
+        return MetaInitializer()
 
     @property
     def default_splitter(self) -> Splitter:
