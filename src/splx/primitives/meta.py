@@ -18,13 +18,12 @@ from .base import (
     primitive_property,
     with_sampling_batch,
 )
-from .splitters.base import Splitter
+from .splitters.base import SplitCtx, Splitter, split_param, split_prop
 
 if TYPE_CHECKING:
     from ..training.refinement.base import FilterRule, SplitRule
     from ..training.regularizers.base import Regularizer
     from .initializers.base import Initializer
-    from .splitters.base import Splitter
 
 _logger = logging.getLogger(__name__)
 
@@ -32,57 +31,46 @@ _logger = logging.getLogger(__name__)
 class MetaSplitter(Splitter):
     """Splitter placing meta splat children along their longest axis.
 
-    Halves the shorter scale and offsets the split centroids along the
-    longest world-space axis direction; all other parameters fall back to
-    the base splitter.
+    Halves the longer scale and offsets the split centroids along the
+    longest world-space axis direction; other parameters are split by copying.
     """
 
-    def split_vals(
-        self, name: str, primitive: Primitive, split_param: Float[Tensor, "N_split ..."]
-    ) -> tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
-        """Split values for a parameter, axis-aware for meta parameters.
+    @split_prop
+    def dom(self, ctx: SplitCtx) -> Bool[Tensor, "N_split"]:
+        """Whether the first scale is the longer one for each split instance."""
+        return ctx.primitive.scales_1 > ctx.primitive.scales_2
 
-        Args:
-            name: Parameter name.
-            primitive: Primitive being split.
-            split_param: Parameter rows selected for splitting (N_split, ...).
+    @split_prop
+    def disp(self, ctx: SplitCtx) -> Float[Tensor, "N_split 2"]:
+        """Centroid displacement along the longest world-space axis."""
+        p = ctx.primitive
+        c, s = torch.cos(p.thetas), torch.sin(p.thetas)
+        axis_dirs = torch.stack(
+            [torch.stack([c, s], dim=-1), torch.stack([-s, c], dim=-1)], dim=1
+        )  # (N_split, 2, 2)
+        Ns = len(p)
+        idx = self.dom.long()
+        ar = torch.arange(Ns, device=axis_dirs.device)
+        dirs_world = axis_dirs[ar, idx]
+        dirs_world = dirs_world / dirs_world.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+        all_scales = torch.stack([p.scales_1, p.scales_2], dim=-1)
+        split_lengths = all_scales[ar, idx]
+        return 0.25 * split_lengths[:, None] * dirs_world
 
-        Returns:
-            out: Two parameter tensors (N_split, ...) placed at the split positions.
-        """
-        if name not in ("centroids", "scales_1", "scales_2"):
-            return super().split_vals(name, primitive, split_param)
-        p = primitive
-        longest = p.scales_1 > p.scales_2
-        if name == "scales_1":
-            new_param = split_param.clone()
-            new_param[longest] *= 0.5
-            return new_param, new_param
-        if name == "scales_2":
-            new_param = split_param.clone()
-            new_param[~longest] *= 0.5
-            return new_param, new_param
-        if name == "centroids":
-            # World-space axis directions
-            c = torch.cos(p.thetas)
-            s = torch.sin(p.thetas)
-            axis_dirs = torch.stack(
-                [torch.stack([c, s], dim=-1), torch.stack([-s, c], dim=-1)], dim=1
-            )  # (N_split, 2, 2)
-            Ns = split_param.shape[0]
-            longest_idx = longest.long()
-            dirs_world = axis_dirs[
-                torch.arange(Ns, device=axis_dirs.device), longest_idx
-            ]
-            dirs_world = dirs_world / dirs_world.norm(dim=-1, keepdim=True).clamp_min(
-                1e-12
-            )
-            all_scales = torch.stack([p.scales_1, p.scales_2], dim=-1)
-            split_lengths = all_scales[
-                torch.arange(Ns, device=all_scales.device), longest_idx
-            ]
-            offset = 0.25 * split_lengths[:, None] * dirs_world
-            return split_param + offset, split_param - offset
+    @split_param
+    def centroids(self, ctx: SplitCtx):
+        c = ctx.copy["centroids"]
+        return c + self.disp, c - self.disp
+
+    @split_param
+    def scales_1(self, ctx: SplitCtx):
+        new = torch.where(self.dom, ctx.copy["scales_1"] / 2, ctx.copy["scales_1"])
+        return new, new
+
+    @split_param
+    def scales_2(self, ctx: SplitCtx):
+        new = torch.where(self.dom, ctx.copy["scales_2"], ctx.copy["scales_2"] / 2)
+        return new, new
 
 
 class MetaPrimitive(Primitive):
@@ -115,7 +103,7 @@ class MetaPrimitive(Primitive):
         primitive: Primitive,
         size: int = 1,
         initializers: dict[str, Initializer] | Initializer | None = None,
-        splitters: dict[str, Splitter] | Splitter | None = None,
+        splitter: Splitter | None = None,
         param_defs: dict[str, ParamDef] | None = None,
         filter_rules: list[FilterRule] | None = None,
         split_rules: list[SplitRule] | None = None,
@@ -132,7 +120,7 @@ class MetaPrimitive(Primitive):
             primitive: Child primitive to transform.
             size: Number of meta splats.
             initializers: Per-parameter Initializer overrides.
-            splitters: Per-parameter Splitter overrides.
+            splitter: Splitter overriding ``default_splitter``.
             param_defs: ParamDef overrides merged over ``default_params``.
             filter_rules: Filter rules attached at construction.
             split_rules: Split rules attached at construction.
@@ -151,7 +139,7 @@ class MetaPrimitive(Primitive):
         super().__init__(
             size=size,
             initializers=initializers,
-            splitters=splitters,
+            splitter=splitter,
             param_defs=param_defs,
             filter_rules=filter_rules,
             split_rules=split_rules,
@@ -184,8 +172,8 @@ class MetaPrimitive(Primitive):
         )
 
     @property
-    def default_splitters(self) -> dict[str, Splitter]:
-        """Meta splitter applied to every parameter."""
+    def default_splitter(self) -> Splitter:
+        """Default splitter: ``MetaSplitter``."""
         return MetaSplitter()
 
     @primitive_property(per_splat=True, cached=True)

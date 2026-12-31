@@ -102,7 +102,7 @@ def test_roundtrip_extract_assemble(H, W, padding_mode):
 
 
 def test_roundtrip_real_asset_divisible():
-    img = _load_asset("bra_nor_offside.png")
+    img = _load_asset("bra_nor.png")
     H, W = img.shape[-2:]
     ps = 16
     if H % ps or W % ps:

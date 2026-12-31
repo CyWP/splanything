@@ -6,7 +6,7 @@ from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
 from .base import ParamDef, Primitive, primitive_property
-from .splitters.base import Splitter
+from .splitters.base import SplitCtx, Splitter, split_param, split_prop
 
 
 class GaussianSplitter(Splitter):
@@ -14,40 +14,35 @@ class GaussianSplitter(Splitter):
 
     Halves the dominant sigma, keeps the other, and displaces child
     centroids by a quarter of the dominant axis extent; other parameters
-    fall back to ``Splitter.split_vals``.
+    are split by copying.
     """
 
-    def split_vals(
-        self, name: str, primitive: Primitive, split_param: Float[Tensor, "N_split ..."]
-    ) -> tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
-        """Compute child parameter values for instances being split.
+    @split_prop
+    def dom(self, ctx: SplitCtx) -> Bool[Tensor, "N_split"]:
+        """Which sigma is dominant for each split instance."""
+        return ctx.primitive.sigma_1 > ctx.primitive.sigma_2
 
-        Args:
-            name: Parameter name being split.
-            primitive: Primitive being split, with the split instances
-                masked in.
-            split_param: Parameter values of the instances being split.
+    @split_prop
+    def disp(self, ctx: SplitCtx) -> Float[Tensor, "N_split 2"]:
+        """Centroid displacement along the dominant axis."""
+        ax_1, ax_2 = ctx.primitive.axes
+        s_1, s_2 = ctx.primitive.sigma_1, ctx.primitive.sigma_2
+        return torch.where(self.dom[:, None], ax_1 * s_1[:, None], ax_2 * s_2[:, None]) / 4
 
-        Returns:
-            Tuple of two tensors (N_split, ...): values for the retained
-            rows and the appended split rows.
-        """
-        if name not in ("sigma_1", "sigma_2", "centroids"):
-            return super().split_vals(name, primitive, split_param)
-        p = primitive
-        s_mask = p.sigma_1 > p.sigma_2
-        if name == "centroids":
-            ax_1, ax_2 = p.axes
-            ax_1 = ax_1 * p.sigma_1[:, None]
-            ax_2 = ax_2 * p.sigma_2[:, None]
-            disp = torch.where(s_mask, ax_1, ax_2) / 4
-            return split_param + disp, split_param - disp
-        if name == "sigma_1":
-            new_param = torch.where(s_mask, split_param / 2, split_param)
-            return new_param, new_param
-        if name == "sigma_2":
-            new_param = torch.where(s_mask, split_param, split_param / 2)
-            return new_param, new_param
+    @split_param
+    def centroids(self, ctx: SplitCtx):
+        c = ctx.copy["centroids"]
+        return c + self.disp, c - self.disp
+
+    @split_param
+    def sigma_1(self, ctx: SplitCtx):
+        new = torch.where(self.dom, ctx.copy["sigma_1"] / 2, ctx.copy["sigma_1"])
+        return new, new
+
+    @split_param
+    def sigma_2(self, ctx: SplitCtx):
+        new = torch.where(self.dom, ctx.copy["sigma_2"], ctx.copy["sigma_2"] / 2)
+        return new, new
 
 
 class GaussianPrimitive(Primitive):
@@ -84,8 +79,8 @@ class GaussianPrimitive(Primitive):
         )
 
     @property
-    def default_splitters(self) -> dict[str, Splitter]:
-        """Default splitter: ``GaussianSplitter`` for all parameters."""
+    def default_splitter(self) -> Splitter:
+        """Default splitter: ``GaussianSplitter``."""
         return GaussianSplitter()
 
     @primitive_property(per_splat=True, cached=True)

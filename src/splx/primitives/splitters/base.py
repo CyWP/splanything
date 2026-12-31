@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import torch
@@ -16,7 +18,7 @@ class _UnbatchedPrimitive:
     """1D per-splat view of a ``Primitive`` for splitters.
 
     Splitters always operate on the full primitive set with 1D parameters,
-    so ``Splitter.__call__`` passes this proxy to ``split_vals`` instead of
+    so ``Splitter.__call__`` passes this proxy in ``SplitCtx`` instead of
     leaking the leading sampling axis into every splitter implementation.
     """
 
@@ -26,76 +28,214 @@ class _UnbatchedPrimitive:
     def __getattr__(self, name: str) -> Any:
         return self._primitive.unbatched_attr(name)
 
+    def __len__(self) -> int:
+        return len(self._primitive)
 
-class Splitter:
-    """Default splitter producing two child parameter sets per split.
 
-    Centroids are displaced in opposite random directions by up to a
-    quarter of the primitive area's extent (sqrt(area) / 4); scales,
-    ranges, and sigmas are shrunk by sqrt(0.5); all other parameters are
-    copied unchanged.
+@dataclass
+class SplitCtx:
+    """Context of a single splitting pass.
+
+    Attributes:
+        primitive: 1D masked view of the primitive being split.
+        mask: Boolean mask (N,) marking instances to split.
+        orig: Full raw per-splat parameters (N, ...) keyed by name.
+        copy: Split-row parameter values (N_split, ...) keyed by name.
+        cache: Per-pass results keyed by ``("prop" | "param", name)``.
     """
 
-    def split_vals(
-        self, name: str, primitive: Primitive, split_param: Float[Tensor, "N_split ..."]
-    ) -> tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]:
-        """Compute child parameter values for instances being split.
+    primitive: _UnbatchedPrimitive
+    mask: Bool[Tensor, "N"]
+    orig: dict[str, Float[Tensor, "N ..."]]
+    copy: dict[str, Float[Tensor, "N_split ..."]]
+    cache: dict[tuple[str, str], Any] = field(default_factory=dict)
+
+
+class _CachedSplitFunc:
+    """Descriptor exposing a split function as a pass-scoped cached result.
+
+    ``kind`` distinguishes precomputations (``"prop"``) from parameter split
+    functions (``"param"``); both cache in ``SplitCtx.cache`` under
+    ``(kind, key)``.
+    """
+
+    def __init__(self, func: Callable[..., Any], key: str | None, kind: str):
+        self.func = func
+        self.key = key or func.__name__
+        self._explicit_key = key is not None
+        self.kind = kind
+        self.__doc__ = func.__doc__
+
+    def __set_name__(self, owner: type, name: str):
+        if not self._explicit_key:
+            self.key = name
+
+    def __get__(self, instance: Any, owner: type) -> Any:
+        if instance is None:
+            return self
+        return instance._eval(self.kind, self.key)
+
+
+def _split_decorator(kind: str) -> Callable[..., Any]:
+    def decorate(func=None, key: str | None = None, *, name: str | None = None) -> Any:
+        explicit = key or name
+        if isinstance(func, str):
+            explicit, func = func, None
+        if func is None:
+            return lambda f: _CachedSplitFunc(f, explicit, kind)
+        return _CachedSplitFunc(func, explicit, kind)
+
+    return decorate
+
+
+def split_prop(func=None, key: str | None = None, *, name: str | None = None) -> Any:
+    """Declare a precomputation function cached for one splitting pass.
+
+    Usable as ``@split_prop``, ``@split_prop()``, ``@split_prop("key")`` or
+    ``@split_prop(key="key")``; the key defaults to the method name. Decorated
+    methods take ``(self, ctx: SplitCtx)`` and return any value, accessible as
+    ``self.<key>``. They are never used directly as parameter split functions.
+    """
+    return _split_decorator("prop")(func, key, name=name)
+
+
+def split_param(func=None, key: str | None = None, *, name: str | None = None) -> Any:
+    """Declare a parameter split function keyed by parameter name.
+
+    Usable as ``@split_param``, ``@split_param()``, ``@split_param("name")``
+    or ``@split_param(key="name")``; the key defaults to the method name.
+    Decorated methods take ``(self, ctx: SplitCtx)`` and must return
+    ``(vals_1, vals_2)`` for the named parameter. Parameters without a
+    registered split function are split by copying.
+    """
+    return _split_decorator("param")(func, key, name=name)
+
+
+_FUNCS_BY_CLASS: dict[type, dict[str, dict[str, _CachedSplitFunc]]] = {}
+
+
+def _funcs_for(cls: type) -> dict[str, dict[str, _CachedSplitFunc]]:
+    """Collect split descriptors by kind and key across the MRO."""
+    funcs = _FUNCS_BY_CLASS.get(cls)
+    if funcs is None:
+        funcs = {"prop": {}, "param": {}}
+        for base in reversed(cls.__mro__):
+            for val in base.__dict__.values():
+                if isinstance(val, _CachedSplitFunc):
+                    funcs[val.kind][val.key] = val
+        _FUNCS_BY_CLASS[cls] = funcs
+    return funcs
+
+
+class Splitter:
+    """Base splitter splitting every parameter by copying.
+
+    Subclasses declare shared precomputations with :func:`split_prop` and
+    per-parameter child values with :func:`split_param`; instances can add or
+    override either via :meth:`register_prop` / :meth:`register_param`. All
+    functions see the full ``SplitCtx`` and their results are cached for one
+    splitting pass. No parameter names are assumed by this base class.
+    """
+
+    def __init__(self):
+        self._prop_overrides: dict[str, Callable[[SplitCtx], Any]] = {}
+        self._param_overrides: dict[
+            str, Callable[[SplitCtx], tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]]]
+        ] = {}
+        self._ctx: SplitCtx | None = None
+
+    def register_prop(self, name: str, func: Callable[[SplitCtx], Any]) -> Splitter:
+        """Register or replace a precomputation property on this instance.
 
         Args:
-            name: Parameter name being split.
-            primitive: Primitive being split, with the split instances
-                masked in.
-            split_param: Parameter values of the instances being split
-                (N_split, ...).
+            name: Property key (accessible as ``self.<name>``).
+            func: Callable ``(ctx: SplitCtx) -> Any``.
 
         Returns:
-            Tuple of two tensors (N_split, ...): values for the retained
-            rows and the appended split rows.
+            Self, for chaining.
         """
-        if "centroid" in name:
-            disp = torch.rand_like(split_param) * 2 - 1
-            disp *= (
-                (
-                    primitive.areas
-                    if hasattr(primitive, "areas")
-                    else torch.full_like(split_param[:, 0], (1 / len(primitive)))
-                )
-                ** 0.5
-                / (4 * disp.norm(dim=1))
-            )[:, None]
-            return split_param + disp, split_param - disp
-        if any([n in name for n in ("scale", "range", "sigma")]):
-            new = split_param / 2**0.5
-            return new, new
-        return split_param, split_param
+        self._prop_overrides[name] = func
+        return self
+
+    def register_param(
+        self,
+        name: str,
+        func: Callable[
+            [SplitCtx],
+            tuple[Float[Tensor, "N_split ..."], Float[Tensor, "N_split ..."]],
+        ],
+    ) -> Splitter:
+        """Register or replace a parameter split function on this instance.
+
+        Args:
+            name: Parameter name to split.
+            func: Callable ``(ctx: SplitCtx) -> (vals_1, vals_2)``.
+
+        Returns:
+            Self, for chaining.
+        """
+        self._param_overrides[name] = func
+        return self
+
+    def _eval(self, kind: str, key: str) -> Any:
+        ctx = self._ctx
+        if ctx is None:
+            raise RuntimeError("Split functions are only available during a split pass.")
+        cache_key = (kind, key)
+        if cache_key not in ctx.cache:
+            overrides = self._prop_overrides if kind == "prop" else self._param_overrides
+            func = overrides.get(key)
+            if func is not None:
+                ctx.cache[cache_key] = func(ctx)
+            else:
+                desc = _funcs_for(type(self))[kind].get(key)
+                if desc is None:
+                    raise AttributeError(key)
+                ctx.cache[cache_key] = desc.func(self, ctx)
+        return ctx.cache[cache_key]
+
+    def __getattr__(self, name: str) -> Any:
+        if (
+            name in self.__dict__.get("_prop_overrides", {})
+            or name in _funcs_for(type(self))["prop"]
+        ):
+            return self._eval("prop", name)
+        raise AttributeError(name)
 
     def __call__(
         self,
         primitive: Primitive,
-        name: str,
-        param: Float[Tensor, "N ..."],
-        split_mask: Bool[Tensor, N],
-    ) -> Float[Tensor, "N+N_split ..."]:
-        """Split a parameter tensor, returning the expanded replacement.
-
-        Runs ``split_vals`` inside a masked context on the instances being
-        split, writes the first child values into the original rows, and
-        appends the second child values as new rows.
+        mask: Bool[Tensor, "N"],
+        params: dict[str, Float[Tensor, "N ..."]],
+    ) -> dict[str, Float[Tensor, "N+N_split ..."]]:
+        """Split selected instances in one pass, copying unspecified parameters.
 
         Args:
             primitive: Primitive being split.
-            name: Parameter name being split.
-            param: Full parameter tensor (N, ...).
-            split_mask: Boolean mask (N,) marking instances to split.
+            mask: Boolean mask (N,) marking instances to split.
+            params: Full raw per-splat parameters (N, ...) keyed by name.
 
         Returns:
-            Expanded tensor (N + N_split, ...): original rows (split
-            instances replaced by child 1) followed by child 2 rows.
+            Expanded parameters (N + N_split, ...) keyed by name.
         """
-        with primitive.masked(split_mask):
-            split_vals_1, split_vals_2 = self.split_vals(
-                name, _UnbatchedPrimitive(primitive), param[split_mask]
+        with primitive.masked(mask), primitive.cache_properties():
+            self._ctx = SplitCtx(
+                primitive=_UnbatchedPrimitive(primitive),
+                mask=mask,
+                orig=params,
+                copy={name: param[mask] for name, param in params.items()},
             )
-        p = param.clone()
-        p[split_mask] = split_vals_1
-        return torch.cat([p, split_vals_2], dim=0)
+            try:
+                updates: dict[str, Tensor] = {}
+                param_defs = _funcs_for(type(self))["param"]
+                for name, param in params.items():
+                    if name not in param_defs and name not in self._param_overrides:
+                        updates[name] = torch.cat([param, param[mask]], dim=0)
+                        continue
+                    vals_1, vals_2 = self._eval("param", name)
+                    p = param.clone()
+                    p[mask] = vals_1
+                    updates[name] = torch.cat([p, vals_2], dim=0)
+            finally:
+                self._ctx = None
+        return updates

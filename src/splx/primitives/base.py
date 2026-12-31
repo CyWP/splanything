@@ -212,7 +212,7 @@ class Primitive(nn.Module):
 
     Construction:
         Concrete subclasses declare ``default_params`` (name -> ParamDef)
-        and optionally ``default_initializers``/``default_splitters``; the
+        and optionally ``default_initializers``/``default_splitter``; the
         base ``__init__`` registers and initializes each parameter.
         ``Primitive.cat`` and ``append`` combine primitives.
 
@@ -231,7 +231,7 @@ class Primitive(nn.Module):
         self,
         size: int = 1,
         initializers: dict[str, Initializer] | Initializer | None = None,
-        splitters: dict[str, Splitter] | Splitter | None = None,
+        splitter: Splitter | None = None,
         param_defs: dict[str, ParamDef] | None = None,
         filter_rules: list[FilterRule] | None = None,
         split_rules: list[SplitRule] | None = None,
@@ -243,8 +243,7 @@ class Primitive(nn.Module):
             size: Number of splat instances (rows of every per-splat parameter).
             initializers: Per-parameter Initializer overrides; a single
                 Initializer applies to every parameter.
-            splitters: Per-parameter Splitter overrides; a single Splitter
-                applies to every parameter.
+            splitter: Splitter overriding ``default_splitter``.
             param_defs: ParamDef overrides merged over ``default_params``.
             filter_rules: Filter rules attached at construction.
             split_rules: Split rules attached at construction.
@@ -285,7 +284,7 @@ class Primitive(nn.Module):
                 self.add_regularizer(name, r, weight)
         self._register_initializers(initializers)
         self._register_params(self._initializers, param_defs)
-        self._register_splitters(splitters)
+        self._register_splitter(splitter)
 
     @property
     def default_params(self) -> dict[str, ParamDef]:
@@ -302,9 +301,9 @@ class Primitive(nn.Module):
         return {}
 
     @property
-    def default_splitters(self) -> dict[str, Splitter] | Splitter:
-        """Per-parameter splitter overrides; empty dict falls back to ``Splitter()``."""
-        return {}
+    def default_splitter(self) -> Splitter:
+        """Splitter for this primitive; defaults to ``Splitter()``."""
+        return Splitter()
 
     def _register_initializers(
         self, overrides: dict[str, Initializer] | Initializer | None = None
@@ -328,21 +327,8 @@ class Primitive(nn.Module):
             **o_i,
         }
 
-    def _register_splitters(
-        self, overrides: dict[str, Splitter] | Splitter | None = None
-    ):
-        if isinstance(overrides, Splitter):
-            self._splitters = {name: overrides for name in self._default_params.keys()}
-            return
-        o_s = {} if overrides is None else overrides
-        if isinstance(self.default_splitters, Splitter):
-            s = self.default_splitters
-            splits = {name: s for name in self.default_params.keys()}
-            self._splitters = {**splits, **o_s}
-            return
-        s = Splitter()
-        splits = {name: s for name in self.default_params.keys()}
-        self._splitters = {**splits, **self.default_splitters, **o_s}
+    def _register_splitter(self, override: Splitter | None = None):
+        self._splitter = self.default_splitter if override is None else override
 
     def _register_params(
         self,
@@ -925,9 +911,7 @@ class Primitive(nn.Module):
     @torch.no_grad()
     def split(self, idx: Bool[Tensor, N]) -> Primitive:
         """Split instances at given indices"""
-        updates = dict()
-        for name, param in self.per_splat_parameters():
-            updates[name] = self._splitters[name](self, name, param, idx)
+        updates = self._splitter(self, idx, dict(self.per_splat_parameters()))
         self.update_parameters(updates)
         return self
 

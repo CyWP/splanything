@@ -149,11 +149,33 @@ def test_patch_mask_covers_cutoff_circumradius():
 
 
 def test_split_and_filter_integration():
-    """Default splitter halves sigma on split rows; check_filter runs clean."""
+    """Default splitter copies split rows; check_filter runs clean."""
     p = PolygonPrimitive(size=4, n_sides=5)
     orig_sigma = p.sigma.detach().clone()
-    p.split(torch.tensor([True, False, True, False]))
+    idx = torch.tensor([True, False, True, False])
+    p.split(idx)
     assert len(p) == 6
-    assert torch.allclose(p.sigma[0, 0], orig_sigma[0, 0] / math.sqrt(2), atol=1e-6)
-    assert torch.allclose(p.sigma[0, 1], orig_sigma[0, 1], atol=1e-6)
+    assert torch.allclose(p.sigma[0, :4], orig_sigma[0], atol=1e-6)
+    assert torch.allclose(p.sigma[0, 4:], orig_sigma[0, idx], atol=1e-6)
     assert p.check_filter() is None
+
+
+def test_split_override_from_outside_class():
+    """Split functions can be registered on an existing primitive's splitter."""
+    p = PolygonPrimitive(size=4, n_sides=5)
+    orig_sigma = p.sigma.detach().clone()
+    p._splitter.register_prop("factor", lambda ctx: 0.5)
+    p._splitter.register_param(
+        "sigma",
+        lambda ctx: (
+            ctx.copy["sigma"] * p._splitter.factor,
+            ctx.copy["sigma"] * p._splitter.factor,
+        ),
+    )
+    idx = torch.tensor([True, False, True, False])
+    p.split(idx)
+    assert len(p) == 6
+    expected = orig_sigma[0].clone()
+    expected[idx] = orig_sigma[0, idx] * 0.5
+    assert torch.allclose(p.sigma[0, :4], expected, atol=1e-6)
+    assert torch.allclose(p.sigma[0, 4:], orig_sigma[0, idx] * 0.5, atol=1e-6)

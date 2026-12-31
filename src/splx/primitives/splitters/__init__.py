@@ -1,6 +1,5 @@
 """Splitters for expanding primitive parameters on split."""
 
-from .base import Splitter
-from .flex import FlexibleSplitter
+from .base import SplitCtx, Splitter, split_param, split_prop
 
-__all__ = ["FlexibleSplitter", "Splitter"]
+__all__ = ["SplitCtx", "Splitter", "split_param", "split_prop"]
