@@ -1,35 +1,36 @@
 """Epoch-count loop control with optional tqdm progress bar."""
 
 
-from ..stages import EPOCH_END, EPOCH_START
 from ..trainer import Trainer
 from .base import Callback
 
 
 class LoopControl(Callback):
-    """Training loop control with epoch counting and progress bar.
+    """Training loop control with epoch counting and optional progress bar.
 
-    Manages training duration and updates a tqdm progress bar if epochs
-    are specified.
-
-    Stages: EPOCH_START, EPOCH_END
+    Manages training duration and, when ``verbose`` is True and ``epochs``
+    is positive, updates a tqdm progress bar.
     """
 
-    _stages: list[str] = [EPOCH_START, EPOCH_END]
-
-    def __init__(self, epochs: int | None = None):
+    def __init__(self, epochs: int | None = None, verbose: bool = False):
         """Initialize loop control.
 
         Args:
             epochs: Optional max epochs. If None, runs until interrupted.
+            verbose: If True, display a tqdm progress bar.
         """
-        super().__init__()
         self.epochs = epochs
+        self.verbose = verbose
         self._pbar = None
 
     def _get_pbar(self):
         """Lazy initialization of tqdm progress bar."""
-        if self._pbar is None and self.epochs is not None and self.epochs > 0:
+        if (
+            self.verbose
+            and self._pbar is None
+            and self.epochs is not None
+            and self.epochs > 0
+        ):
             try:
                 from tqdm import tqdm
 
@@ -38,20 +39,12 @@ class LoopControl(Callback):
                 pass
         return self._pbar
 
-    def run(self, trainer: Trainer, stage: str):
-        """Handle epoch start/end.
-
-        Args:
-            trainer: Current trainer instance.
-            stage: Current training stage.
-        """
-        if stage == EPOCH_START:
-            pass
-        elif stage == EPOCH_END:
-            pbar = self._get_pbar()
-            if pbar is not None:
-                pbar.update(1)
-                if hasattr(trainer, "last_loss") and trainer.last_loss is not None:
-                    pbar.set_postfix({"loss": f"{trainer.last_loss.item():.4f}"})
+    def epoch_end(self, trainer: Trainer) -> None:
+        """Update the progress bar if enabled and stop training at the epoch limit."""
+        pbar = self._get_pbar()
+        if pbar is not None:
+            pbar.update(1)
+            if hasattr(trainer, "last_loss") and trainer.last_loss is not None:
+                pbar.set_postfix({"loss": f"{trainer.last_loss.item():.4f}"})
         if trainer.epoch == self.epochs:
             trainer.stop()

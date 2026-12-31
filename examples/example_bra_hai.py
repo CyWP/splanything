@@ -445,11 +445,11 @@ class SelfHealingPreview(PreviewWindow):
     first attempt had stale auth), the next refresh opens the window;
     otherwise it degrades to save-only previews (library-side)."""
 
-    def run(self, trainer: Trainer, stage: str):
+    def epoch_end(self, trainer: Trainer) -> None:
         window = _WINDOWS.get(self.window_title)
         if window is not None and window._toplevel is None:
             ensure_display()
-        super().run(trainer, stage)
+        super().epoch_end(trainer)
 
 
 def main():

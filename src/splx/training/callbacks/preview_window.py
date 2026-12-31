@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import ClassVar
 
 import torch
 from PIL import Image
 
 from ...rendering.sampler import Sampler
 from ...utils.img import ImageTensor
-from ..stages import EPOCH_END
 from ..trainer import Trainer
 from .base import Callback
 
@@ -23,11 +21,7 @@ class PreviewWindow(Callback):
 
     Displays training output alongside target image for visual comparison.
     Updates at specified interval.
-
-    Stages: EPOCH_END
     """
-
-    _stages: ClassVar[list[str]] = [EPOCH_END]
 
     def __init__(
         self,
@@ -63,7 +57,6 @@ class PreviewWindow(Callback):
             ValueError: If ``show_target`` is True but
                 ``reference_image`` is None.
         """
-        super().__init__()
         self.frequency = max(frequency, 1)
         self.show_target = show_target
         if show_target and reference_image is None:
@@ -79,13 +72,8 @@ class PreviewWindow(Callback):
         if save_folder is not None:
             save_folder.mkdir(parents=True, exist_ok=True)
 
-    def run(self, trainer: Trainer, stage: str):
-        """Update preview window if epoch matches frequency.
-
-        Args:
-            trainer: Current trainer instance.
-            stage: Current training stage.
-        """
+    def epoch_end(self, trainer: Trainer) -> None:
+        """Update preview window if epoch matches frequency."""
         if trainer.epoch % self.frequency != 0:
             return
         with torch.no_grad():

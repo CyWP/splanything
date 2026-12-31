@@ -1,6 +1,6 @@
 """Training loop orchestration."""
 
-from . import callbacks, losses, refinement, stages
+from . import callbacks, losses, refinement
 from .optimizer import OptimizerWrapper
 from .trainer import Trainer
 
@@ -10,5 +10,4 @@ __all__ = [
     "callbacks",
     "losses",
     "refinement",
-    "stages",
 ]

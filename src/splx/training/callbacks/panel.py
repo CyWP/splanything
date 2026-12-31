@@ -6,7 +6,6 @@ from typing import Any
 
 import torch
 
-from ..stages import EPOCH_END, TRAIN_END
 from ..trainer import Trainer
 from .base import Callback
 
@@ -15,14 +14,12 @@ class StatsPanel(Callback):
     """Live terminal panel of training stats and recent logs (rich-based).
 
     Renders ``trainer.state_dict()`` into a table next to a scrolling log
-    pane, refreshed at every EPOCH_END; the live display is stopped at
-    TRAIN_END.
+    pane, refreshed on ``epoch_end``; the live display is stopped on
+    ``train_end``.
 
     Attributes:
         excl_kw: Stat keys hidden from the table.
         logs: Recent log messages (bounded deque).
-
-    Stages: EPOCH_END, TRAIN_END
     """
 
     def __init__(self, excl_kw: list[str] | None = None, max_logs: int = 10):
@@ -32,7 +29,6 @@ class StatsPanel(Callback):
             excl_kw: Stat keys to exclude from the table.
             max_logs: Maximum number of recent log lines kept.
         """
-        super().__init__()
         from rich.live import Live
 
         self.excl_kw = set() if excl_kw is None else set(excl_kw)
@@ -41,19 +37,13 @@ class StatsPanel(Callback):
         self.live = Live(auto_refresh=False)
         self.live.start()
 
-    _stages: list[str] = [EPOCH_END, TRAIN_END]
-
-    def run(self, trainer: Trainer, stage: str):
-        """Refresh the panel on EPOCH_END; stop the display on TRAIN_END.
-
-        Args:
-            trainer: Current trainer instance.
-            stage: Current training stage.
-        """
-        if stage == TRAIN_END:
-            self.live.stop()
-            return
+    def epoch_end(self, trainer: Trainer) -> None:
+        """Refresh the live display with the trainer's current stats."""
         self.live.update(self.render(trainer.state_dict()), refresh=True)
+
+    def train_end(self, trainer: Trainer) -> None:
+        """Stop the live display."""
+        self.live.stop()
 
     def render(self, stats: dict[str, Any]) -> "Columns":
         """Format trainer stats into a two-panel rich display.

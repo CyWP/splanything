@@ -42,7 +42,6 @@ splx/
 │   ├── training/      # Training orchestration
 │   │   ├── trainer.py       # Trainer + TrainerLogHandler/Formatter
 │   │   ├── optimizer.py     # OptimizerWrapper
-│   │   ├── stages.py        # Stage name constants
 │   │   ├── losses/          # Loss functions
 │   │   │   ├── base.py      # Loss base (image-level)
 │   │   │   ├── l1.py, l2.py
@@ -127,7 +126,7 @@ splx/
 - `OptimizerWrapper(primitive, OptimizerClass, **kwargs)` wraps a torch optimizer; `filter`/`split` keep its state aligned with the primitive
 - Saves trainer state, primitive state, and logs at end of training
 - Handles `KeyboardInterrupt` gracefully
-- Callbacks triggered at: `TRAIN_START`, `TRAIN_END`, `EPOCH_START`, `EPOCH_END`, `PRE_STEP`, `BATCH_START`, `BATCH_END`
+- Callback hooks are called at: `train_start`, `train_end`, `epoch_start`, `epoch_end`, `pre_step`, `batch_start`, `batch_end`
 - Regularizers are attached to a primitive via `primitive.add_regularizer(name, regularizer, weight=...)` (`AttributeProximity`, `AttributeRange`, `AttributeMap`, `AttributeAttractor`)
 
 ### Rendering
@@ -137,7 +136,7 @@ splx/
 - `PatchSpec` (in `rendering/patch_spec.py`) holds patch-grid geometry (`size`, `patch_size`, `padding`) shared by `Sampler`
 
 ### Callbacks
-- Base `Callback` ABC: subclasses define `_stages` (class attribute) and implement `run(trainer, stage)`; `__call__` dispatches only when the stage is in `_stages`
+- Base `Callback` ABC defines a no-op method for each stage (`train_start`, `train_end`, `epoch_start`, `epoch_end`, `pre_step`, `batch_start`, `batch_end`); subclasses override only the hooks they need, and `Trainer` calls those methods directly
 - `PrimitiveCheckpoint` saves at interval using `trainer.save_checkpoint(epoch)`
 
 ### Refinement Rules

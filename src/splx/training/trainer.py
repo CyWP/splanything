@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -13,17 +13,9 @@ from torch import Tensor
 from ..primitives.base import Primitive
 from ..rendering.sampler import Sampler
 from ..utils.img import ImageTensor
+from .callbacks.base import Callback
 from .losses.base import Loss
 from .optimizer import OptimizerWrapper
-from .stages import (
-    BATCH_END,
-    BATCH_START,
-    EPOCH_END,
-    EPOCH_START,
-    PRE_STEP,
-    TRAIN_END,
-    TRAIN_START,
-)
 
 _logger = logging.getLogger(__name__)
 
@@ -169,8 +161,8 @@ class Trainer:
     Notes:
         - Each epoch renders the full image once; each loss owns its own
           target and is called on the rendered output only.
-        - Callbacks are triggered at TRAIN_START, TRAIN_END, EPOCH_START,
-          EPOCH_END, BATCH_START, BATCH_END, PRE_STEP.
+        - Callback hooks are called at the corresponding points of the
+          training lifecycle (see :class:`Callback`).
         - Use `stop()` to halt training early (e.g., from interrupt callback).
     """
 
@@ -181,7 +173,7 @@ class Trainer:
         sampler: Sampler,
         optimizer: OptimizerWrapper,
         losses: dict[str, tuple[Loss, float]],
-        callbacks: Sequence[Callable],
+        callbacks: Sequence[Callback],
         base_folder: Path | None = None,
         scheduler: torch.optim.lr_scheduler._LRScheduler | None = None,
         low_vram: bool = False,
@@ -234,15 +226,6 @@ class Trainer:
             fmt="[%(levelname)s] [epoch %(epoch)s] %(message)s",
         )
         self._pkg_logger.addHandler(self._log_handler)
-
-    def call_back(self, stage: str):
-        """Trigger all callbacks for a given stage.
-
-        Args:
-            stage: One of STAGES (TRAIN_START, TRAIN_END, etc.).
-        """
-        for c in self.callbacks:
-            c(self, stage)
 
     def stop(self):
         """Halt training after current epoch completes."""
@@ -300,7 +283,8 @@ class Trainer:
         """
         self.primitive.requires_grad_(True)
         self.should_continue = True
-        self.call_back(TRAIN_START)
+        for c in self.callbacks:
+            c.train_start(self)
         self.epoch = 1
         try:
             while self.should_continue:
@@ -313,21 +297,25 @@ class Trainer:
             self.stop()
             self._save_all()
             _logger.info(f"Training ended: name={self.name}, epochs={self.epoch - 1}")
-            self.call_back(TRAIN_END)
+            for c in self.callbacks:
+                c.train_end(self)
 
     def exec_epoch(self) -> dict[str, Any]:
         """Execute one training epoch.
 
         Renders the full image once, computes losses, discards their values
-        into logs, and runs the backward pass. Triggers callbacks at
-        EPOCH_START, PRE_STEP, EPOCH_END.
+        into logs, and runs the backward pass. Invokes the ``epoch_start``,
+        ``pre_step``, ``batch_start``, ``batch_end`` and ``epoch_end``
+        callback hooks.
         """
         self.last_epoch_image = None
         self.last_losses = {name: 0.0 for name in self.losses.keys()}
         self.last_regularizers = {}
-        self.call_back(EPOCH_START)
+        for c in self.callbacks:
+            c.epoch_start(self)
         self._exec_batch()
-        self.call_back(PRE_STEP)
+        for c in self.callbacks:
+            c.pre_step(self)
         with self._apply_refinements():
             self._compute_regularizers()
             self.optimizer.step()
@@ -335,7 +323,8 @@ class Trainer:
         if self.scheduler is not None:
             self.scheduler.step()
         with torch.no_grad():
-            self.call_back(EPOCH_END)
+            for c in self.callbacks:
+                c.epoch_end(self)
 
     def _exec_batch(self):
         """Single-batch training step.
@@ -345,9 +334,11 @@ class Trainer:
         """
         gen = self.sampler.rasterize(self.primitive)
         self.last_output = gen
-        self.call_back(BATCH_START)
+        for c in self.callbacks:
+            c.batch_start(self)
         self._compute_losses()
-        self.call_back(BATCH_END)
+        for c in self.callbacks:
+            c.batch_end(self)
 
     def _compute_losses(self):
         last_losses = {

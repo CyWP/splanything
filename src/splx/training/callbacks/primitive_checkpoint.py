@@ -2,7 +2,6 @@
 
 import logging
 
-from ..stages import EPOCH_END
 from ..trainer import Trainer
 from .base import Callback
 
@@ -14,11 +13,7 @@ class PrimitiveCheckpoint(Callback):
 
     Saves the primitive's state_dict to the trainer's run folder
     at regular intervals during training.
-
-    Stages: EPOCH_END
     """
-
-    _stages: list[str] = [EPOCH_END]
 
     def __init__(self, interval: int = 10):
         """Initialize primitive checkpoint callback.
@@ -26,15 +21,9 @@ class PrimitiveCheckpoint(Callback):
         Args:
             interval: Save checkpoint every N epochs (default: 10).
         """
-        super().__init__()
         self.interval = max(interval, 1)
 
-    def run(self, trainer: Trainer, stage: str):
-        """Save checkpoint if epoch matches interval.
-
-        Args:
-            trainer: Current trainer instance.
-            stage: Current training stage.
-        """
+    def epoch_end(self, trainer: Trainer) -> None:
+        """Save checkpoint if epoch matches interval."""
         if trainer.epoch % self.interval == 0:
             trainer.save_checkpoint(epoch=trainer.epoch)
