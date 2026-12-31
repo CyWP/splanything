@@ -8,41 +8,42 @@ from torch import Tensor
 
 from ....primitives.base import Primitive
 from ....utils.img import ImageTensor
-from ..base import FilterRule, RefinementRule
+from ..base import CriterionProcessor, FilterRule, sample_single_map, validate_single_map
 
 
 class MapFilter(FilterRule):
     """Cull primitives by sampling a spatial probability map at coordinates.
 
-    The map (B, 1, H, W) is bilinearly sampled at each primitive's
-    coordinate (default: centroid). Each primitive is independently kept
-    or culled via a Bernoulli draw against its sampled probability.
-    Useful when culling should vary spatially.
+    The single-image map (1, 1, H, W) is bilinearly sampled at each
+    primitive's coordinate (default: ``"centroids"``). Each primitive is
+    independently kept or culled via a Bernoulli draw against its sampled
+    probability.
 
     Attributes:
-        map: Probability map (B, 1, H, W) with values in [0, 1].
-        coords_attr: Attribute name for sampling coordinates (default ``"centroids"``).
+        map: Probability map (1, 1, H, W) with values in [0, 1].
+        coords_attr: Attribute name for sampling coordinates
+            (default ``"centroids"``).
         interval: Fire every N invocations.
-
-    Notes:
-        - Only ``map[0]`` (first batch element) is sampled.
-        - Coordinates must be in [0, 1] UV space.
     """
 
     def __init__(
         self,
         map: ImageTensor,
-        coords_attr: str = "adjusted_coords",
+        coords_attr: str = "centroids",
         interval: int = 1,
+        processors: list[CriterionProcessor] | None = None,
     ):
         """
         Args:
-            map: Probability map (B, 1, H, W), values in [0, 1].
-            coords_attr: Attribute name for sampling coordinates (default ``"centroids"``).
+            map: Probability map (1, 1, H, W), values in [0, 1].
+            coords_attr: Attribute name for sampling coordinates
+                (default ``"centroids"``).
             interval: Fire every N invocations (default 1).
+            processors: Optional processors applied to the criterion before
+                judgement.
         """
-        super().__init__(interval=interval)
-        self.map = map
+        super().__init__(interval=interval, processors=processors)
+        self.map = validate_single_map(map)
         self.coords_attr = coords_attr
 
     def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
@@ -54,8 +55,7 @@ class MapFilter(FilterRule):
         Returns:
             Per-primitive probabilities (N,).
         """
-        sampled = self.map.mask_sample(primitive.parameter(self.coords_attr))
-        return sampled[0, :, 0]
+        return sample_single_map(self.map, primitive.parameter(self.coords_attr))
 
     def judge(self, criterion: Float[Tensor, N]) -> Bool[Tensor, N]:
         """Decide which primitives to keep.
@@ -67,5 +67,3 @@ class MapFilter(FilterRule):
             keep: Boolean mask (N,). True = KEEP, False = CULL.
         """
         return torch.bernoulli(criterion).bool()
-
-    apply = RefinementRule.apply

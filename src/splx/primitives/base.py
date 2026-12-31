@@ -81,7 +81,8 @@ def primitive_property(*, per_splat: bool, cached: bool):
             (matching ``ParamDef.per_splat``) rather than a value global to the
             whole primitive. Every per-splat parameter and property always
             carries a leading sampling-batch axis ``B`` (``B = 1`` outside
-            sampling), including inside ``@nomask`` / ``unmasked()``.
+            sampling), including inside ``@nomask`` / ``unmasked()``, except
+            inside ``unbatched()``.
         cached: If True, compute once per ``cache_properties()`` context;
             otherwise recompute on every access.
     """
@@ -137,6 +138,17 @@ class nomask:
                 return method(instance, *args, **kwargs)
 
         return wrapper
+
+
+def unbatched_method(method):
+    """Decorator running a Primitive method inside an ``unbatched`` context."""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self.unbatched():
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 @dataclass
@@ -402,6 +414,20 @@ class Primitive(nn.Module):
         """Temporarily disables masking."""
         with self._mask_stack.unmasked():
             yield
+
+    @contextmanager
+    def unbatched(self):
+        """Temporarily remove the leading sampling axis from per-splat values.
+
+        Cached ``primitive_property`` values are cleared on entry and exit so
+        ranks computed inside the context cannot leak outside it.
+        """
+        self._property_cache.clear()
+        with self._mask_stack.unbatched():
+            try:
+                yield
+            finally:
+                self._property_cache.clear()
 
     @property
     def active(self) -> bool:
@@ -765,7 +791,7 @@ class Primitive(nn.Module):
         if count is not None:
             return count
         name = next(iter(per_splat))
-        return self._per_splat_param(name).shape[1]
+        return self._raw_param(name).shape[0]
 
     @nomask
     def _validate_per_splat_sizes(self):
@@ -1153,6 +1179,7 @@ class Primitive(nn.Module):
         return regs
 
     @nomask
+    @unbatched_method
     @torch.no_grad()
     def check_filter(self) -> Bool[Tensor, N] | None:
         """Run all filter rules and combine their keep masks.
@@ -1179,6 +1206,7 @@ class Primitive(nn.Module):
         return None
 
     @nomask
+    @unbatched_method
     @torch.no_grad()
     def check_split(self) -> Bool[Tensor, N] | None:
         """Run all split rules and combine their split masks.

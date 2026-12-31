@@ -12,7 +12,7 @@ from jaxtyping import Bool, Float
 from torch import Tensor
 
 from ....primitives.base import Primitive
-from ..base import FilterRule, SplitRule
+from ..base import CriterionProcessor, FilterRule, SplitRule
 
 _logger = logging.getLogger(__name__)
 
@@ -51,6 +51,7 @@ class MultiFilterRule(FilterRule):
         rules: list[FilterRule],
         mode: Literal["AND", "OR", "XOR", "NAND", "NOR", "XNOR"] = "AND",
         interval: int = 1,
+        processors: list[CriterionProcessor] | None = None,
     ):
         """Store child rules and combination mode.
 
@@ -58,11 +59,20 @@ class MultiFilterRule(FilterRule):
             rules: Child filter rules to combine.
             mode: Logical combination mode (see class docstring).
             interval: Fire every N invocations of ``__call__``.
+            processors: Optional processors forwarded to every child rule.
         """
         super().__init__(interval=interval)
         self.rules = list(rules)
         self._mode_fn = _MODE_FNS[mode]
         self.mode = mode
+        for processor in processors or []:
+            self.add_processor(processor)
+
+    def add_processor(self, processor: CriterionProcessor) -> None:
+        """Append a processor to this rule and to every child rule."""
+        super().add_processor(processor)
+        for rule in self.rules:
+            rule.add_processor(processor)
 
     def register(self, primitive: Primitive) -> None:
         """Register the primitive on this rule and all children.
@@ -143,6 +153,7 @@ class MultiSplitRule(SplitRule):
         rules: list[SplitRule],
         mode: Literal["AND", "OR", "XOR", "NAND", "NOR", "XNOR"] = "OR",
         interval: int = 1,
+        processors: list[CriterionProcessor] | None = None,
     ):
         """Store child rules and combination mode.
 
@@ -150,11 +161,20 @@ class MultiSplitRule(SplitRule):
             rules: Child split rules to combine.
             mode: Logical combination mode (see class docstring).
             interval: Fire every N invocations of ``__call__``.
+            processors: Optional processors forwarded to every child rule.
         """
         super().__init__(interval=interval)
         self.rules = list(rules)
         self._mode_fn = _MODE_FNS[mode]
         self.mode = mode
+        for processor in processors or []:
+            self.add_processor(processor)
+
+    def add_processor(self, processor: CriterionProcessor) -> None:
+        """Append a processor to this rule and to every child rule."""
+        super().add_processor(processor)
+        for rule in self.rules:
+            rule.add_processor(processor)
 
     def register(self, primitive: Primitive) -> None:
         """Register the primitive on this rule and all children.

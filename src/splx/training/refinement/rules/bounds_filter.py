@@ -7,7 +7,7 @@ from jaxtyping import Bool, Float
 from torch import Tensor
 
 from ....primitives.base import Primitive
-from ..base import FilterRule
+from ..base import CriterionProcessor, FilterRule
 from .threshold_filter import ThresholdFilter
 
 
@@ -39,6 +39,7 @@ class BoundsFilter(FilterRule):
         interval: int = 10,
         use_areas: bool = False,
         coords_attr: str = "centroids",
+        processors: list[CriterionProcessor] | None = None,
     ):
         """Build the internal border ``ThresholdFilter`` s.
 
@@ -47,8 +48,10 @@ class BoundsFilter(FilterRule):
             interval: Fire every N invocations of ``__call__``.
             use_areas: Account for primitive extent in the border check.
             coords_attr: Attribute name for primitive coordinates.
+            processors: Optional processors applied to the criterion before
+                judgement.
         """
-        super().__init__(interval=interval)
+        super().__init__(interval=interval, processors=processors)
         self.margin = margin
         self.use_areas = use_areas
         self.coords_attr = coords_attr
@@ -85,15 +88,15 @@ class BoundsFilter(FilterRule):
         Returns:
             Border distances (N,) when ``use_areas``, otherwise a dummy tensor.
         """
-        coords = primitive.parameter(self.coords_attr)[0]
+        coords = primitive.parameter(self.coords_attr)
         if self.use_areas and hasattr(primitive, "areas"):
             c_min = coords.min(dim=1).values
             c_max = coords.max(dim=1).values
-            half_extent = primitive.areas[0] ** 0.5 * 0.5
+            half_extent = primitive.parameter("areas") ** 0.5 * 0.5
             c_min += half_extent
             c_max -= half_extent
             c_max = 1 - c_max
-            return torch.max(c_min, c_max)
+            return torch.min(c_min, c_max)
         return coords
 
     def judge(self, criterion: Float[Tensor, "N ..."]) -> Bool[Tensor, N] | None:

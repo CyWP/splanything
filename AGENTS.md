@@ -140,11 +140,12 @@ splx/
 - `PrimitiveCheckpoint` saves at interval using `trainer.save_checkpoint(epoch)`
 
 ### Refinement Rules
-- Inherit from `FilterRule` (culling) or `SplitRule` (repopulation), both under `RefinementRule`; `CriterionProcessor` transforms criteria before judgement
+- Inherit from `FilterRule` (culling) or `SplitRule` (repopulation), both under `RefinementRule`; `CriterionProcessor` transforms criteria before judgement (`processors=` on any rule; `Multi*` rules forward processors to children)
+- Rules run inside `primitive.unbatched()`, so criteria are unbatched `(N, ...)` tensors; map-based rules default `coords_attr="centroids"` and require a single-image `ImageTensor` (B=1)
 - Attached to a primitive via `primitive.add_filter_rule(rule)` / `primitive.add_split_rule(rule)`
-- Applied by the trainer around the optimizer step: `check_filter()` first, then `check_split()` on the filtered primitive; optimizer state is kept in sync
+- Applied by the trainer around the optimizer step: `check_filter()` and `check_split()` are both evaluated before filtering, then `split` is reindexed into post-filter rows; optimizer state is kept in sync
 - Rely on duck-typing for required primitive behaviors (e.g., `areas`, `alphas`, `scales`, `split()`)
-- String literals for method names must be fully uppercase: `"ALL"`, `"ANY"`, `"OVER"`, `"UNDER"`
+- String literals for method names must be fully uppercase: `"ALL"`, `"ANY"`, `"OVER"`, `"UNDER"`; `GradSplit(weight_by=...)` accepts `"none"`, `"extent"`, `"area"`
 - `BoundsFilter` margin always defines the **outer** cull zone: primitives within `margin` of the image border are culled
 
 ### No CLI / No Config Loader

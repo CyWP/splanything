@@ -8,15 +8,15 @@ from jaxtyping import Bool, Float
 from torch import Tensor
 
 from ....primitives.base import Primitive
-from ..base import FilterRule, RefinementRule
+from ..base import CriterionProcessor, FilterRule
 
 
 class ThresholdGradFilter(FilterRule):
     """Filter primitives by thresholding the gradient magnitude of a named attribute.
 
     Reads the gradient of ``attr_name`` from the primitive, computes its
-    absolute magnitude (summing over trailing dims), then applies the same
-    threshold logic as ``ThresholdFilter``.
+    absolute magnitude, then applies the same threshold logic as
+    ``ThresholdFilter``.
 
     Attributes:
         attr_name: Attribute whose gradient is evaluated (e.g. ``"alphas"``).
@@ -33,6 +33,7 @@ class ThresholdGradFilter(FilterRule):
         comparison: Literal["OVER", "UNDER"] = "OVER",
         method: Literal["ALL", "ANY"] = "ALL",
         interval: int = 10,
+        processors: list[CriterionProcessor] | None = None,
     ):
         """Store the threshold configuration.
 
@@ -42,8 +43,10 @@ class ThresholdGradFilter(FilterRule):
             comparison: ``"OVER"`` or ``"UNDER"`` comparison direction.
             method: ``"ALL"`` or ``"ANY"`` reduction over trailing dims.
             interval: Fire every N invocations of ``__call__``.
+            processors: Optional processors applied to the criterion before
+                judgement.
         """
-        super().__init__(interval=interval)
+        super().__init__(interval=interval, processors=processors)
         self.attr_name = attr_name
         self.threshold = threshold
         self.comparison = comparison
@@ -80,5 +83,3 @@ class ThresholdGradFilter(FilterRule):
         if self.method == "ALL":
             return result.all(dim=reduce_dims)
         return result.any(dim=reduce_dims)
-
-    apply = RefinementRule.apply

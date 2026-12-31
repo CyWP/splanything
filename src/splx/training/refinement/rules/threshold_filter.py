@@ -8,7 +8,7 @@ from jaxtyping import Bool, Float
 from torch import Tensor
 
 from ....primitives.base import Primitive
-from ..base import FilterRule
+from ..base import CriterionProcessor, FilterRule
 
 
 class ThresholdFilter(FilterRule):
@@ -33,6 +33,7 @@ class ThresholdFilter(FilterRule):
         comparison: Literal["OVER", "UNDER"] = "OVER",
         method: Literal["ALL", "ANY"] = "ALL",
         interval: int = 10,
+        processors: list[CriterionProcessor] | None = None,
     ):
         """Store the threshold configuration.
 
@@ -42,8 +43,10 @@ class ThresholdFilter(FilterRule):
             comparison: ``"OVER"`` or ``"UNDER"`` comparison direction.
             method: ``"ALL"`` or ``"ANY"`` reduction over trailing dims.
             interval: Fire every N invocations of ``__call__``.
+            processors: Optional processors applied to the criterion before
+                judgement.
         """
-        super().__init__(interval=interval)
+        super().__init__(interval=interval, processors=processors)
         self.attr_name = attr_name
         self.threshold = threshold
         self.comparison = comparison

@@ -10,7 +10,7 @@ from torch import Tensor
 
 from ....primitives.base import Primitive
 from ....utils.img import ImageTensor
-from ..base import FilterRule, RefinementRule
+from ..base import CriterionProcessor, FilterRule, sample_single_map, validate_single_map
 
 
 class PrimitiveCeiling(FilterRule):
@@ -22,7 +22,7 @@ class PrimitiveCeiling(FilterRule):
     Selection strategy for which primitives to drop:
 
     - ``"stochastic"``: uniform random culling.
-    - ``"map"``: bilinearly sample ``map`` at centroids; drop primitives
+    - ``"map"``: bilinearly sample ``map`` at ``coords_attr``; drop primitives
       with lowest sampled values.
     - ``"map_stochastic"``: sampled value * uniform random; probabilistically
       weighted toward low-valued regions.
@@ -33,14 +33,17 @@ class PrimitiveCeiling(FilterRule):
     Attributes:
         max_length: Maximum allowed number of primitives.
         strategy: Selection strategy.
-        map: Score map (B, 1, H, W) for ``"map"`` / ``"map_stochastic"``.
+        map: Score map (1, 1, H, W) for ``"map"`` / ``"map_stochastic"``.
         rule: ``FilterRule`` for ``"rule"`` strategy.
         descending: For ``"rule"``, cull highest when True.
+        coords_attr: Attribute name for map sampling coordinates
+            (default ``"centroids"``).
         interval: Fire every N invocations.
+        processors: Optional processors applied to the criterion before
+            judgement.
 
     Notes:
-        - Only ``map[0]`` (first batch element) is sampled.
-        - Centroids must be in [0, 1] UV coordinates.
+        - Coordinates must be in [0, 1] UV coordinates.
     """
 
     STRATEGIES = ("stochastic", "map", "map_stochastic", "rule")
@@ -52,28 +55,32 @@ class PrimitiveCeiling(FilterRule):
         map: ImageTensor | None = None,
         rule: FilterRule | None = None,
         descending: bool = False,
-        coords_attr: str = "adjusted_coords",
+        coords_attr: str = "centroids",
         interval: int = 1,
+        processors: list[CriterionProcessor] | None = None,
     ):
         """Initialize the ceiling rule.
 
         Args:
             max_length: Maximum allowed number of primitives.
             strategy: Selection strategy (see class docstring).
-            map: Probability map (B, 1, H, W). Required for ``"map"``
+            map: Probability map (1, 1, H, W). Required for ``"map"``
                 and ``"map_stochastic"``.
             rule: ``FilterRule`` providing the ranking criterion.
                 Required for ``"rule"``.
             descending: For ``"rule"``, cull highest scores when True,
                 lowest scores when False.
-            coords_attr: Attribute name for map sampling coordinates (default ``"centroids"``).
+            coords_attr: Attribute name for map sampling coordinates
+                (default ``"centroids"``).
             interval: Fire every N invocations of ``__call__``.
+            processors: Optional processors applied to the criterion before
+                judgement.
 
         Raises:
             ValueError: If arguments are inconsistent with the chosen
                 strategy or if ``max_length`` is negative.
         """
-        super().__init__(interval=interval)
+        super().__init__(interval=interval, processors=processors)
         if max_length < 0:
             raise ValueError(f"max_length must be non-negative, got {max_length}.")
         if strategy not in self.STRATEGIES:
@@ -87,7 +94,7 @@ class PrimitiveCeiling(FilterRule):
 
         self.max_length = max_length
         self.strategy = strategy
-        self.map = map
+        self.map = validate_single_map(map) if map is not None else None
         self.rule = rule
         self.descending = descending
         self.coords_attr = coords_attr
@@ -118,7 +125,7 @@ class PrimitiveCeiling(FilterRule):
             return torch.rand(n, device=device, dtype=dtype)
 
         if self.strategy in ("map", "map_stochastic"):
-            values = self.map.mask_sample(primitive.parameter(self.coords_attr))[0, :, 0]
+            values = sample_single_map(self.map, primitive.parameter(self.coords_attr))
             if self.strategy == "map_stochastic":
                 values = values * torch.rand(n, device=device, dtype=dtype)
             return values
@@ -146,5 +153,3 @@ class PrimitiveCeiling(FilterRule):
         keep = torch.ones(n, dtype=torch.bool, device=criterion.device)
         keep[drop_idx] = False
         return keep
-
-    apply = RefinementRule.apply

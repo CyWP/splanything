@@ -12,7 +12,7 @@ from jaxtyping import Bool, Float, Integer
 from torch import Tensor, nn
 
 from ..rendering.sample_output import SampleOutput
-from .base import ParamDef, Primitive, SampleProcessor, nomask
+from .base import ParamDef, Primitive, SampleProcessor, nomask, unbatched_method
 from .mask_stack import Mask, MaskStack, PackedIndices, ValidMask
 
 if TYPE_CHECKING:
@@ -467,6 +467,7 @@ class MultiPrimitive(Primitive):
         return regs
 
     @nomask
+    @unbatched_method
     @torch.no_grad()
     def check_filter(self) -> dict[str, Bool[Tensor, N]] | None:
         """Run filter rules on every child.
@@ -487,6 +488,7 @@ class MultiPrimitive(Primitive):
         return filtered
 
     @nomask
+    @unbatched_method
     @torch.no_grad()
     def check_split(self) -> dict[Bool[Tensor, N]] | None:
         """Run split rules on every child.

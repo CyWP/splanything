@@ -394,9 +394,8 @@ class Trainer:
 
     @contextmanager
     def _apply_refinements(self):
-        """Filter rules are applied first, then split rules are computed on the
-        filtered primitive and applied after.
-        Returned masks are used to update optimizer.
+        """Evaluate filter and split rules on the current primitive, then apply
+        the masks and update the optimizer state after the epoch step.
         """
         try:
             p = self.primitive

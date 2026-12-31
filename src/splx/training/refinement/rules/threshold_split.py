@@ -8,7 +8,7 @@ from jaxtyping import Bool, Float
 from torch import Tensor
 
 from ....primitives.base import Primitive
-from ..base import RefinementRule, SplitRule
+from ..base import CriterionProcessor, SplitRule
 
 
 class ThresholdSplit(SplitRule):
@@ -32,6 +32,7 @@ class ThresholdSplit(SplitRule):
         comparison: Literal["OVER", "UNDER"] = "OVER",
         method: Literal["ALL", "ANY"] = "ALL",
         interval: int = 10,
+        processors: list[CriterionProcessor] | None = None,
     ):
         """Store the threshold configuration.
 
@@ -41,8 +42,10 @@ class ThresholdSplit(SplitRule):
             comparison: ``"OVER"`` or ``"UNDER"`` comparison direction.
             method: ``"ALL"`` or ``"ANY"`` reduction over trailing dims.
             interval: Fire every N invocations of ``__call__``.
+            processors: Optional processors applied to the criterion before
+                judgement.
         """
-        super().__init__(interval=interval)
+        super().__init__(interval=interval, processors=processors)
         self.attr_name = attr_name
         self.threshold = threshold
         self.comparison = comparison
@@ -78,5 +81,3 @@ class ThresholdSplit(SplitRule):
         if self.method == "ALL":
             return result.all(dim=reduce_dims)
         return result.any(dim=reduce_dims)
-
-    apply = RefinementRule.apply

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import weakref
 from abc import ABC, abstractmethod
 from typing import Any
@@ -11,8 +10,31 @@ from jaxtyping import Bool, Float
 from torch import Tensor
 
 from ...primitives import Primitive
+from ...utils.img import ImageTensor
 
-_logger = logging.getLogger(__name__)
+
+def validate_single_map(map: ImageTensor) -> ImageTensor:
+    """Validate that a map contains exactly one image, and return it.
+
+    Raises:
+        ValueError: If the map's batch size is not 1.
+    """
+    if map.shape[0] != 1:
+        raise ValueError(f"Expected a single-image map (B=1), got B={map.shape[0]}.")
+    return map
+
+
+def sample_single_map(map: ImageTensor, coords: Float[Tensor, "N 2"]) -> Float[Tensor, N]:
+    """Bilinearly sample a single-image map at unbatched UV coordinates.
+
+    Args:
+        map: Single-image map (1, 1, H, W) with values in [0, 1].
+        coords: UV coordinates (N, 2).
+
+    Returns:
+        Sampled values (N,).
+    """
+    return validate_single_map(map).mask_sample(coords)[0, :, 0]
 
 
 class CriterionProcessor(ABC):
@@ -155,17 +177,6 @@ class RefinementRule(ABC):
         """
         return True
 
-    def log_result(self, result: Any) -> str:
-        """Format the rule's result for logging.
-
-        Args:
-            result: Return value of ``apply``.
-
-        Returns:
-            Log message string.
-        """
-        return f"{self.__class__.__name__}: called"
-
     @abstractmethod
     def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N ..."]:
         """Generate the criterion by which application is judged."""
@@ -213,9 +224,8 @@ class RefinementRule(ABC):
         if self._ticks[primitive] % self.interval == 0 and self.can_apply(
             primitive, **kwargs
         ):
-            result = self.apply(primitive, **kwargs)
-            if result is not None:
-                _logger.info(self.log_result(result))
+            with primitive.unbatched():
+                result = self.apply(primitive, **kwargs)
             self._calls[primitive] += 1
             return result
         return None
@@ -238,11 +248,6 @@ class FilterRule(RefinementRule, ABC):
             keep: Boolean mask (N,). True = KEEP, False = REMOVE.
         """
 
-    def log_result(self, result: Bool[Tensor, N] | None) -> str:
-        """Format the number of primitives marked for culling."""
-        n = 0 if result is None else (~result).sum()
-        return f"{self.__class__.__name__}: {n} primitives marked for filtering."
-
 
 class SplitRule(RefinementRule, ABC):
     """Refinement rule that produces a boolean split/ignore mask.
@@ -260,8 +265,3 @@ class SplitRule(RefinementRule, ABC):
         Returns:
             split: Boolean mask (N,). True = SPLIT, False = IGNORE.
         """
-
-    def log_result(self, result: Bool[Tensor, N] | None) -> str:
-        """Format the number of primitives marked for splitting."""
-        n = 0 if result is None else result.sum()
-        return f"{self.__class__.__name__}: {n} primitives marked for splitting."

@@ -47,8 +47,8 @@ class MaskStack:
     Notes:
         - Every gather returns a leading sampling axis ``B``: ``(1, N, ...)``
           with no frame, ``(1, W, ...)`` for a 1D frame, and ``(B, W, ...)``
-          for a batched frame. ``unmasked()`` suspends frames but never
-          changes that rank contract.
+          for a batched frame. ``unmasked()`` suspends frames but keeps that
+          rank contract; ``unbatched()`` removes the leading axis.
         - An explicitly batched frame (2D mask or 2D indices) keeps a
           rectangular ``(B, W)`` packed index matrix with a ``(B, W)``
           validity mask.
@@ -63,6 +63,7 @@ class MaskStack:
 
     def __init__(self):
         self._frames: list[MaskFrame] = []
+        self._unbatched = 0
 
     @property
     def active(self) -> bool:
@@ -277,20 +278,40 @@ class MaskStack:
         finally:
             self._frames = saved
 
+    @contextmanager
+    def unbatched(self):
+        """Temporarily remove the leading sampling axis from gathered tensors.
+
+        Supports nesting. Raises ``RuntimeError`` on gather when a batched
+        frame with more than one batch row is active.
+        """
+        self._unbatched += 1
+        try:
+            yield
+        finally:
+            self._unbatched -= 1
+
     def gather(
         self, name: str, raw: Shaped[Tensor, "N ..."]
     ) -> Gathered:
         """Fetch ``raw`` with a leading sampling axis: ``(B, W, ...)``.
+
+        Inside an ``unbatched()`` context the leading axis is omitted and
+        ``(W, ...)`` is returned.
 
         Args:
             name: Parameter name used as the cache key.
             raw: Full, unmasked per-splat parameter.
         """
         if not self._frames:
+            if self._unbatched:
+                return raw
             # A fresh view avoids caching a no_grad view across grad-mode
             # in-place updates to the raw parameter.
             return raw.unsqueeze(0)  # (N, ...) -> (1, N, ...)
         frame = self._frames[-1]
+        if self._unbatched and frame.batched and frame.indices.shape[0] > 1:
+            raise RuntimeError("unbatched() cannot gather from a batched mask frame.")
         if frame.raw_size is None:
             frame.raw_size = raw.shape[0]
         elif raw.shape[0] > frame.raw_size:
@@ -316,9 +337,11 @@ class MaskStack:
         cache = frame.gather_cache
         if name not in cache:
             out = raw.index_select(0, idx)
-            if frame.batched:
+            if frame.batched and not self._unbatched:
                 B, W = frame.indices.shape
                 cache[name] = out.view(B, W, *raw.shape[1:])
-            else:
+            elif not frame.batched and not self._unbatched:
                 cache[name] = out.unsqueeze(0)  # (W, ...) -> (1, W, ...)
+            else:
+                cache[name] = out
         return cache[name]

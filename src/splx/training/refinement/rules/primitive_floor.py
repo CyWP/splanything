@@ -10,7 +10,13 @@ from torch import Tensor
 
 from ....primitives.base import Primitive
 from ....utils.img import ImageTensor
-from ..base import FilterRule, RefinementRule, SplitRule
+from ..base import (
+    CriterionProcessor,
+    RefinementRule,
+    SplitRule,
+    sample_single_map,
+    validate_single_map,
+)
 
 
 class PrimitiveFloor(SplitRule):
@@ -23,8 +29,8 @@ class PrimitiveFloor(SplitRule):
     Selection strategy for which primitives to split:
 
     - ``"stochastic"``: uniform random splitting.
-    - ``"map"``: bilinearly sample ``map`` at centroids; split primitives
-      with highest sampled values.
+    - ``"map"``: bilinearly sample ``map`` at ``coords_attr``; split
+      primitives with highest sampled values.
     - ``"map_stochastic"``: sampled value * uniform random; probabilistically
       weighted toward high-valued regions.
     - ``"rule"``: defer ranking to another ``RefinementRule.criterion``.
@@ -34,14 +40,15 @@ class PrimitiveFloor(SplitRule):
     Attributes:
         min_length: Minimum allowed number of primitives.
         strategy: Selection strategy.
-        map: Score map (B, 1, H, W) for ``"map"`` / ``"map_stochastic"``.
+        map: Score map (1, 1, H, W) for ``"map"`` / ``"map_stochastic"``.
         rule: ``RefinementRule`` for ``"rule"`` strategy.
         descending: For ``"rule"``, split lowest when True.
+        coords_attr: Attribute name for map sampling coordinates
+            (default ``"centroids"``).
         interval: Fire every N invocations.
 
     Notes:
-        - Only ``map[0]`` (first batch element) is sampled.
-        - Centroids must be in [0, 1] UV coordinates.
+        - Coordinates must be in [0, 1] UV coordinates.
     """
 
     STRATEGIES = ("stochastic", "map", "map_stochastic", "rule")
@@ -51,30 +58,34 @@ class PrimitiveFloor(SplitRule):
         min_length: int,
         strategy: Literal["stochastic", "map", "map_stochastic", "rule"] = "stochastic",
         map: ImageTensor | None = None,
-        rule: FilterRule | None = None,
+        rule: RefinementRule | None = None,
         descending: bool = False,
-        coords_attr: str = "adjusted_coords",
+        coords_attr: str = "centroids",
         interval: int = 1,
+        processors: list[CriterionProcessor] | None = None,
     ):
         """Initialize the floor rule.
 
         Args:
             min_length: Minimum allowed number of primitives.
             strategy: Selection strategy (see class docstring).
-            map: Score map (B, 1, H, W). Required for ``"map"`` and
+            map: Score map (1, 1, H, W). Required for ``"map"`` and
                 ``"map_stochastic"``.
             rule: ``RefinementRule`` providing the ranking criterion.
                 Required for ``"rule"``.
             descending: For ``"rule"``, split lowest scores when True,
                 highest scores when False.
-            coords_attr: Attribute name for map sampling coordinates (default ``"centroids"``).
+            coords_attr: Attribute name for map sampling coordinates
+                (default ``"centroids"``).
             interval: Fire every N invocations of ``__call__``.
+            processors: Optional processors applied to the criterion before
+                judgement.
 
         Raises:
             ValueError: If arguments are inconsistent with the chosen
                 strategy or if ``min_length`` is negative.
         """
-        super().__init__(interval=interval)
+        super().__init__(interval=interval, processors=processors)
         if min_length < 0:
             raise ValueError(f"min_length must be non-negative, got {min_length}.")
         if strategy not in self.STRATEGIES:
@@ -88,7 +99,7 @@ class PrimitiveFloor(SplitRule):
 
         self.min_length = min_length
         self.strategy = strategy
-        self.map = map
+        self.map = validate_single_map(map) if map is not None else None
         self.rule = rule
         self.descending = descending
         self.coords_attr = coords_attr
@@ -119,7 +130,7 @@ class PrimitiveFloor(SplitRule):
             return torch.rand(n, device=device, dtype=dtype)
 
         if self.strategy in ("map", "map_stochastic"):
-            values = self.map.mask_sample(primitive.parameter(self.coords_attr))[0, :, 0]
+            values = sample_single_map(self.map, primitive.parameter(self.coords_attr))
             if self.strategy == "map_stochastic":
                 values = values * torch.rand(n, device=device, dtype=dtype)
             return values
@@ -147,5 +158,3 @@ class PrimitiveFloor(SplitRule):
         split_mask = torch.zeros(n, dtype=torch.bool, device=criterion.device)
         split_mask[split_idx] = True
         return split_mask
-
-    apply = RefinementRule.apply
