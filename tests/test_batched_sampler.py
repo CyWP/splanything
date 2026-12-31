@@ -27,6 +27,7 @@ from splx.rendering.processors import (
     VecSampleProcessor,
 )
 from splx.rendering.rasterizers import MultiRasterizer, WeightedRasterizer
+from splx.utils.img import Size
 
 
 @pytest.fixture
@@ -35,7 +36,7 @@ def device():
 
 
 def _samplers(H, W, patch_size, max_batch, device, hilbert=False, batch_size=8, **kw):
-    kwargs = {"H": H, "W": W, "patch_size": patch_size, "max_batch": max_batch, "device": device}
+    kwargs = {"size": Size(H, W), "patch_size": patch_size, "max_batch": max_batch, "device": device}
     return (
         Sampler(**kwargs, hilbert=hilbert, **kw),
         BatchedSampler(**kwargs, hilbert=hilbert, batch_size=batch_size, **kw),
@@ -164,7 +165,7 @@ def test_render_matches_concatenated(hilbert, batch_size, device):
 def test_fused_reduction_matches_eager(factory, device):
     torch.manual_seed(6)
     p = factory().to(device)
-    kwargs = dict(H=64, W=96, patch_size=16, max_batch=20_000, device=device)
+    kwargs = dict(size=Size(64, 96), patch_size=16, max_batch=20_000, device=device)
     eager = BatchedSampler(**kwargs, batch_size=8).rasterize(p)
     fused = BatchedSampler(**kwargs, batch_size=8, fused=True).rasterize(p)
     torch.testing.assert_close(eager, fused, atol=1e-5, rtol=1e-5)

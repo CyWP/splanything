@@ -21,7 +21,7 @@ from splx.rendering import Sampler
 from splx.training import OptimizerWrapper, Trainer
 from splx.training.losses import L2Loss
 from splx.training.trainer import TrainerLogHandler
-from splx.utils.img import Splimage
+from splx.utils.img import Splimage, Size
 
 # ---------------------------------------------------------------------------
 # Fixtures and helpers
@@ -37,8 +37,7 @@ def _make_minimal_trainer(device, name="probe"):
     prim = RadialFreqPrimitive(size=2).to(device)
     target = torch.rand(1, 4, 8, 8, device=device)
     sampler = Sampler.train_sampler(
-        8,
-        8,
+        Size(8, 8),
         patch_size=8,
         max_batch=10000,
         device=device,

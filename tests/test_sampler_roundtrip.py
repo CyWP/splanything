@@ -16,7 +16,7 @@ from splx.rendering import Sampler
 from splx.rendering.rasterizers.weighted import WeightedRasterizer
 from splx.training import OptimizerWrapper, Trainer
 from splx.training.losses import L1Loss, L2Loss
-from splx.utils.img import Splimage
+from splx.utils.img import Splimage, Size
 
 
 @pytest.fixture
@@ -27,10 +27,9 @@ def device():
 def test_train_sampler_builds_sampler_with_cleared_flags():
     """The factory returns a Sampler with training flags cleared and
     parameters threaded through."""
-    sampler = Sampler.train_sampler(64, 96, patch_size=16, max_batch=1000)
+    sampler = Sampler.train_sampler(Size(64, 96), patch_size=16, max_batch=1000)
     assert isinstance(sampler, Sampler)
-    assert sampler.H == 64
-    assert sampler.W == 96
+    assert sampler.size == Size(64, 96)
     assert sampler.patch_size == 16
     assert sampler.max_batch == 1000
     assert sampler.low_vram is False
@@ -42,8 +41,7 @@ def test_train_sampler_rasterize_covers_full_canvas():
     (B, C, H, W) canvas with padding included."""
     H, W = 64, 96
     sampler = Sampler.train_sampler(
-        H,
-        W,
+        Size(H, W),
         patch_size=16,
         max_batch=10000,
         padding=(8, 8, 8, 8),
@@ -56,7 +54,7 @@ def test_train_sampler_rasterize_covers_full_canvas():
 def test_train_sampler_render_is_outside_autograd():
     """``render`` produces a Splimage without a grad graph regardless of
     grad mode (low_vram semantics of the training factory)."""
-    sampler = Sampler.train_sampler(32, 32, patch_size=16, max_batch=10000)
+    sampler = Sampler.train_sampler(Size(32, 32), patch_size=16, max_batch=10000)
     p = RadialFreqPrimitive(size=2).requires_grad_(True)
     with torch.no_grad():
         img = sampler.render(p)
@@ -77,7 +75,7 @@ def test_samples_masks_are_never_mutated_in_place():
 
     torch.manual_seed(0)
     p = RadialFreqPrimitive(size=20)
-    sampler = Sampler.train_sampler(64, 64, patch_size=16, max_batch=40000)
+    sampler = Sampler.train_sampler(Size(64, 64), patch_size=16, max_batch=40000)
     recorded = []
     orig_masked = p.masked
 
@@ -116,7 +114,7 @@ def test_backward_across_masked_batches_survives_single_backward(device):
     # Multiple small patches force several mask accumulations per epoch,
     # while max_batch forces several groups (and pixel chunking) per epoch.
     sampler = Sampler.train_sampler(
-        64, 64, patch_size=16, max_batch=1000, device=device
+        Size(64, 64), patch_size=16, max_batch=1000, device=device
     )
     trainer = Trainer(
         name="masked_backward",
@@ -148,7 +146,7 @@ def test_trainer_backward_through_loss_owned_target(device):
     # Deliberately mismatched target resolution: loss handles the resize.
     loss = L1Loss(Splimage(torch.rand(1, 4, 48, 64, device=device)))
     sampler = Sampler.train_sampler(
-        32, 32, patch_size=16, max_batch=10000, device=device
+        Size(32, 32), patch_size=16, max_batch=10000, device=device
     )
     trainer = Trainer(
         name="loss_target",

@@ -67,7 +67,7 @@ from splx.training.regularizers import (
     AttributeProximity,
     AttributeRange,
 )
-from splx.utils.img import ImgUtils, Splimage
+from splx.utils.img import ImgUtils, Splimage, Size
 
 # Device and output folder: checkpoints, previews and the final render are
 # saved under base_folder / run_name.
@@ -200,8 +200,7 @@ def train():
     # bounds the per-step compute budget.
     train_H, train_W = tgt.H, tgt.W
     sampler = Sampler.train_sampler(
-        train_H,
-        train_W,
+        Size(train_H, train_W),
         patch_size=96,
         max_batch=100000,
         device=device,
@@ -213,8 +212,7 @@ def train():
     H_pad = int(prev_H - vis_H)
     W_pad = int(prev_W - vis_W)
     vis_sampler = Sampler(
-        H=vis_H,
-        W=vis_W,
+        size=Size(vis_H, vis_W),
         patch_size=256,
         max_batch=1000000,
         padding=(H_pad // 2, H_pad // 2, W_pad // 3, W_pad * 2 // 3),
@@ -357,8 +355,7 @@ def generate():
     # Inference sampler over the large canvas (content plus margins; the
     # padded output is exactly OUT_H x OUT_W), then render and save.
     sampler = Sampler(
-        gen_H,
-        gen_W,
+        Size(gen_H, gen_W),
         patch_size=756,
         max_batch=10000000,
         rasterizer=rast,

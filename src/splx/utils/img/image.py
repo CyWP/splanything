@@ -109,6 +109,8 @@ class ImageTensor:
         self._pil_cache = None
         self._np_cache = None
         self._mask_cache = {}
+        # Bumped on mutation so PatchedImage can invalidate its patch cache.
+        self._version = 0
         self._load_input(img)
 
         if state is None:
@@ -198,6 +200,7 @@ class ImageTensor:
         self._pil_cache = None
         self._np_cache = None
         self._mask_cache.clear()
+        self._version += 1
 
     def copy(self) -> ImageTensor:
         """Return a deep copy of this ImageTensor.
@@ -213,6 +216,7 @@ class ImageTensor:
         new._pil_cache = None
         new._np_cache = None
         new._mask_cache = {}
+        new._version = 0
         return new
 
     def update(
@@ -440,6 +444,7 @@ class ImageTensor:
         new._pil_cache = None
         new._np_cache = None
         new._mask_cache = {}
+        new._version = self._version
         return new
 
     def image(self) -> Float[Tensor, "B C H W"]:

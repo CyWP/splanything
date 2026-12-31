@@ -532,6 +532,7 @@ class ImgUtils:
         Returns:
             Assembled image (B, C, H, W).
         """
+        H, W = Size.from_any(H, W)
         P, S, C = sampled_patches.shape
         patch_size = int(S**0.5)
         # Single-patch fallback (extract_image_patches returns S = H*W when

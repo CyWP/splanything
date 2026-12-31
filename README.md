@@ -13,10 +13,15 @@ rotation, color, opacity); the fitted primitive can then be re-rendered at any r
   Sampling it at coordinates yields per-primitive RGB values and weights. Primitives can be
   grouped in a `MultiPrimitive` or wrapped by a `MetaPrimitive` that applies per-splat
   affine transforms and color/alpha modulation to a child primitive.
-- **Sampler** — covers the canvas with a patch grid and feeds coordinate batches to the
-  primitive, keeping memory bounded via a coordinate-times-primitive budget. Batched
-  parameter access is mask-aware: inside an active mask context, primitives only see the
-  splats relevant to the current patch.
+- **PatchedImage / PatchedCoords** — one patching contract shared by the target, weight
+  maps, sampler and losses. A plain image is a single patch by default; pass `patch_size`
+  to split a large image into aligned image and coordinate patches.
+- **Sampler** — yields assembled patch batches with patch IDs (`patch_batches`) so the
+  trainer can accumulate gradients over a group of patches before one backward pass.
+  `patches_per_backward` (default 1) groups patches per backward and `max_batch` bounds
+  the coordinate-times-primitive budget of each forward. Batched parameter access is
+  mask-aware: inside an active mask context, primitives only see the splats relevant
+  to the current patch.
 - **Sample processors** — optional transforms applied to the per-primitive samples before
   aggregation (distance/axis projections, color skewing, map-modulated weighting, ...).
 - **Rasterizer** — aggregates the samples into RGBA (`WeightedRasterizer`,
@@ -52,6 +57,8 @@ Complete usage scripts live in [`examples/`](examples/):
   regularizer, and a high-resolution re-render.
 - `example_nor_bra.py` — `MultiPrimitive` (star + radial frequency), per-sample losses,
   per-child refinement rules, and a high-resolution re-render.
+- `example_large_landscape.py` — coarse-to-fine patch training of Gaussian splats on a
+  3840x2160 photo, with `patches_per_backward` batching and split/filter refinement.
 
 Each script trains a primitive against an image from `assets/` (`-t/--train`) and then
 loads the checkpoint to re-render it at a higher resolution with decorative sample
@@ -64,7 +71,7 @@ processors (`-g/--generate`).
 | `splx.primitives` | `Primitive` base class, `CubicFanPrimitive`, `GaussianPrimitive`, `RadialFreqPrimitive`, `StarPrimitive`, `MetaPrimitive`, `MultiPrimitive`; `initializers/` and `splitters/` |
 | `splx.rendering` | `Sampler`, `SampleOutput`; `rasterizers/`, `processors/` |
 | `splx.training` | `Trainer`, `OptimizerWrapper`; `losses/`, `callbacks/`, `refinement/`, `regularizers/` |
-| `splx.utils` | `ImgUtils` static image ops and the `Splimage` image wrapper |
+| `splx.utils.img` | `ImageTensor` / `Splimage`, `ImgUtils`, `PatchSpec`, `PatchedCoords`, `PatchedImage`, `ConvKernel`, named geometry types |
 
 The top-level package exposes only these subpackages plus `ImgUtils`; import classes from
 their subpackages.

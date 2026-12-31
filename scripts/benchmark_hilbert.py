@@ -20,6 +20,8 @@ os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 import torch
 from torch import Tensor
 
+from splx.utils.img import Size
+
 try:
     import resource
 except ImportError:  # Windows
@@ -134,15 +136,15 @@ def main():
         ("cubic", 300, 20),
     ):
         p = make_primitive(kind, size, large)
-        max_ps = int(patch_mask_sums(p, Sampler(H, W, patch_size=PATCH)).max())
+        max_ps = int(patch_mask_sums(p, Sampler(Size(H, W), patch_size=PATCH)).max())
         with torch.no_grad():
-            ideal_ref = Sampler(H, W, patch_size=PATCH, max_batch=None).rasterize(p)
+            ideal_ref = Sampler(Size(H, W), patch_size=PATCH, max_batch=None).rasterize(p)
 
         for k in (4, 8):
             max_batch = k * PATCH**2 * max_ps
             samplers = {
                 o: Sampler(
-                    H, W, patch_size=PATCH, max_batch=max_batch,
+                    Size(H, W), patch_size=PATCH, max_batch=max_batch,
                     hilbert=(o == "hilbert"),
                 )
                 for o in ORDERS

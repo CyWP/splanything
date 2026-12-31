@@ -20,7 +20,7 @@ from splx.rendering import Sampler
 from splx.training import OptimizerWrapper, Trainer
 from splx.training.losses import L2Loss
 from splx.training.refinement.rules import ThresholdFilter
-from splx.utils.img import ImageTensor
+from splx.utils.img import ImageTensor, Size
 
 
 def _all_param_ids(primitive) -> set[int]:
@@ -183,7 +183,7 @@ def test_trainer_rolls_back_primitive_on_optimizer_failure():
     p = GaussianPrimitive(4)
     p.add_filter_rule(ThresholdFilter("alphas", threshold=0.999, interval=1))
     opt = BrokenOptimizer(p, torch.optim.Adam, lr=1e-3)
-    sampler = Sampler.train_sampler(16, 16, patch_size=8)
+    sampler = Sampler.train_sampler(Size(16, 16), patch_size=8)
     target = ImageTensor(torch.rand(1, 3, 16, 16))
     trainer = Trainer(
         "rollback", p, sampler, opt, {"loss": (L2Loss(target), 1.0)},

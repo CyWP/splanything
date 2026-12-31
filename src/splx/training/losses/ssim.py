@@ -5,16 +5,17 @@ from typing import Literal
 from jaxtyping import Float
 from torch import Tensor
 
-from ...utils.img import ImgUtils, ImageTensor
-from .base import Loss
+from ...utils.img import ImageTensor, ImgUtils, PatchedImage
+from .base import ReconstructionLoss
 
 
-class SSIMLoss(Loss):
+class SSIMLoss(ReconstructionLoss):
     """Structural Similarity Index (SSIM) loss.
 
     Computes ``1 - SSIM`` per-pixel, where SSIM ∈ [-1, 1] against the
-    loss's own target. Loss ∈ [0, 2] (0 = identical). The target is
-    resized to the output resolution in ``compute``.
+    loss's own target. Loss ∈ [0, 2] (0 = identical). A
+    :class:`PatchedImage` target is selected by ``patch_id``; a plain
+    :class:`ImageTensor` is resized to the output resolution.
 
     Attributes:
         kernel_size (int): Gaussian kernel side length.
@@ -27,8 +28,8 @@ class SSIMLoss(Loss):
 
     def __init__(
         self,
-        target: ImageTensor,
-        weight_map: ImageTensor | None = None,
+        target: ImageTensor | PatchedImage,
+        weight_map: ImageTensor | PatchedImage | None = None,
         reduction: Literal["mean", "sum", "none"] = "mean",
         kernel_size: int = 11,
         sigma: float = 1.5,
@@ -42,27 +43,24 @@ class SSIMLoss(Loss):
             kernel_size: Gaussian kernel side length.
             sigma: Gaussian kernel standard deviation.
         """
-        super().__init__(weight_map=weight_map, reduction=reduction)
-        self.target = target
+        super().__init__(target=target, weight_map=weight_map, reduction=reduction)
         self.kernel_size = kernel_size
         self.sigma = sigma
         kernel = ImgUtils.gaussian_kernel(kernel_size, [sigma, sigma])
         self.register_buffer("kernel", kernel)
 
-    def compute(
+    def compute_map(
         self,
+        target: Float[Tensor, "B C H W"],
         x: Float[Tensor, "B C H W"],
     ) -> Float[Tensor, "B C H W"]:
-        """Compute SSIM loss map between target and output.
-
-        The target is resized to the output resolution first.
+        """Return per-pixel ``1 - SSIM``.
 
         Args:
+            target: Reference tensor matching *x*.
             x: Model output (B, C, H, W).
 
         Returns:
             Per-pixel ``1 - SSIM`` (B, C, H, W).
         """
-        tgt = self.target.to(x.device).resize(*x.shape[-2:]).image()
-        ssim_map = ImgUtils.SSIM(x, tgt, self.kernel)
-        return 1.0 - ssim_map
+        return 1.0 - ImgUtils.SSIM(x, target, self.kernel)

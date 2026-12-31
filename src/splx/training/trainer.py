@@ -12,9 +12,9 @@ from torch import Tensor
 
 from ..primitives.base import Primitive
 from ..rendering.sampler import Sampler
-from ..utils.img import ImageTensor
+from ..utils.img import ImageTensor, PatchedImage
 from .callbacks.base import Callback
-from .losses.base import Loss
+from .losses.base import Loss, ReconstructionLoss
 from .optimizer import OptimizerWrapper
 
 _logger = logging.getLogger(__name__)
@@ -178,6 +178,24 @@ class Trainer:
             ValueError: If any loss entry is not a :class:`Loss` instance.
         """
 
+        for loss_name, (loss_fn, _) in losses.items():
+            if loss_fn.reduction == "none":
+                raise ValueError(
+                    f"Loss '{loss_name}' uses reduction='none', which cannot be "
+                    f"accumulated over patch batches."
+                )
+            if not isinstance(loss_fn, ReconstructionLoss):
+                continue
+            refs = [loss_fn.target, loss_fn.weight_map]
+            for ref in refs:
+                if isinstance(ref, PatchedImage) and not ref.coords.matches(
+                    sampler.coords
+                ):
+                    raise ValueError(
+                        f"Loss '{loss_name}' uses a PatchedImage whose coords do not "
+                        f"match the sampler's coords; pass sampler.coords to the patched image."
+                    )
+
         self.name = name
         self.base_folder = Path(base_folder) or Path(".")
         self.run_folder = self.base_folder / name
@@ -191,6 +209,10 @@ class Trainer:
         self.logs: dict[int, dict[str, Any]] = dict()
         self.epoch: int = 0
         self.low_vram = low_vram
+        self.last_losses: dict[str, float] = {}
+        self.last_regularizers: dict[str, float] = {}
+        self.last_output: ImageTensor | None = None
+        self.last_epoch_image: ImageTensor | None = None
 
         self.trainer_path = self.run_folder / "trainer.pt"
         self.primitive_path = self.run_folder / "primitive.pt"
@@ -219,11 +241,12 @@ class Trainer:
         primitive = self.primitive
         if epoch is not None:
             torch.save(
-                self.state_dict(), self.trainer_path.replace(".pt", f"_e{epoch}.pt")
+                self.state_dict(),
+                self.trainer_path.with_name(f"{self.trainer_path.stem}_e{epoch}.pt"),
             )
             torch.save(
                 primitive.state_dict(),
-                self.primitive_path.replace(".pt", f"_e{epoch}.pt"),
+                self.primitive_path.with_name(f"{self.primitive_path.stem}_e{epoch}.pt"),
             )
         else:
             torch.save(self.state_dict(), self.trainer_path)
@@ -306,28 +329,28 @@ class Trainer:
                 c.epoch_end(self)
 
     def _exec_batch(self):
-        """Single-batch training step.
+        """Accumulate gradients over the sampler's patch batches.
 
-        Renders the complete image, sets ``last_output`` as a BCHW tensor,
-        computes losses, and runs the backward pass.
+        Each yielded batch is one backward pass; the optimizer steps once
+        at the end of the epoch after regularizers are applied. Losses are
+        averaged over the epoch's patches so their scale matches full-image
+        training.
         """
-        gen = self.sampler.rasterize(self.primitive)
-        self.last_output = gen
-        for c in self.callbacks:
-            c.batch_start(self)
-        self._compute_losses()
-        for c in self.callbacks:
-            c.batch_end(self)
-
-    def _compute_losses(self):
-        last_losses = {
-            name: weight * loss_fn(self.last_output)
-            for name, (loss_fn, weight) in self.losses.items()
-        }
-        last_loss = sum(last_losses.values())
-        last_loss.backward()
-        for name, loss in last_losses.items():
-            self.last_losses[name] += loss.item()
+        num_patches = self.sampler.coords.num_patches
+        for group in self.sampler.patch_batches(self.primitive):
+            for c in self.callbacks:
+                c.batch_start(self)
+            batch_loss = 0
+            for patch_id, patch in zip(group.patch_ids, group.patches):
+                self.last_output = ImageTensor(patch.unsqueeze(0))
+                for name, (loss_fn, weight) in self.losses.items():
+                    scale = 1.0 / num_patches if loss_fn.reduction == "mean" else 1.0
+                    term = weight * loss_fn(self.last_output, patch_id=patch_id)
+                    self.last_losses[name] += term.item() * scale
+                    batch_loss = batch_loss + term * scale
+            batch_loss.backward()
+            for c in self.callbacks:
+                c.batch_end(self)
 
     def _compute_regularizers(self):
         regs = self.primitive.compute_regularization()
@@ -366,10 +389,15 @@ class Trainer:
         ):
             return self.last_epoch_image
         if sampler is not None:
-            return sampler.rasterize(self.primitive, max_batch=max_batch, low_vram=lv)
-        img = self.sampler.rasterize(self.primitive, max_batch=max_batch, low_vram=lv)
-        self.last_epoch_image = img
-        return img
+            return ImageTensor(
+                sampler.rasterize(self.primitive, max_batch=max_batch, low_vram=lv),
+                padding=sampler.padding,
+            )
+        self.last_epoch_image = ImageTensor(
+            self.sampler.rasterize(self.primitive, max_batch=max_batch, low_vram=lv),
+            padding=self.sampler.padding,
+        )
+        return self.last_epoch_image
 
     @contextmanager
     def _apply_refinements(self):

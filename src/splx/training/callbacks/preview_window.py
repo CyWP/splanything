@@ -77,13 +77,13 @@ class PreviewWindow(Callback):
         if trainer.epoch % self.frequency != 0:
             return
         with torch.no_grad():
-            img = ImageTensor(
-                trainer.last_image(
-                    max_batch=self.max_batch,
-                    low_vram=self.low_vram,
-                    sampler=self.sampler,
-                )
+            img = trainer.last_image(
+                max_batch=self.max_batch,
+                low_vram=self.low_vram,
+                sampler=self.sampler,
             )
+            if not isinstance(img, ImageTensor):
+                img = ImageTensor(img)
         if self.H is not None and self.W is not None:
             cur_H, cur_W = img.shape[-2:]
             if cur_H != self.H or cur_W != self.W:

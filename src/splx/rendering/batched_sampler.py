@@ -43,7 +43,7 @@ class BatchedSampler(Sampler):
     @torch.no_grad()
     def _plan(self, p: Primitive) -> list[tuple[list[tuple[int, int, int]], np.ndarray]]:
         """One row per patch (or pixel chunk), each with its own mask."""
-        P, S, _ = self.co_patches.shape
+        _, S, _ = self.co_patches.shape
         patch_masks = p.patch_mask(
             self.co_centers, self._patch_sides, self._patch_hs, self._patch_ws
         )
@@ -148,14 +148,15 @@ class BatchedSampler(Sampler):
                     ids_out.append(ids_pad[b, :n].cpu() if lv else ids_pad[b, :n])
 
             if use_fused:
-                return ImgUtils.assemble_patches(out_flat.view(P, S, 4), *self.padded_dims)
+                return ImgUtils.assemble_patches(
+                    out_flat.view(P, S, 4), self.padded_size
+                )
             rows_rgba = torch.cat(gen, dim=0)
             all_ids = torch.cat(ids_out, dim=0)
             inverse = torch.empty_like(all_ids)
             inverse[all_ids] = torch.arange(all_ids.numel(), device=all_ids.device)
             patch_gen = rows_rgba[inverse].reshape(P, S, 4)
-            H, W = self.padded_dims
-            return ImgUtils.assemble_patches(patch_gen, H, W)
+            return ImgUtils.assemble_patches(patch_gen, self.padded_size)
         finally:
             if saved is not None:
                 self.max_batch = saved

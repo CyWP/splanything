@@ -121,8 +121,9 @@ splx/
 ### Training
 - `Trainer` takes `name`, `primitive`, `sampler`, `optimizer`, `losses`, `callbacks`, `base_folder`, optional `scheduler`
 - `losses` is a `Dict[str, Tuple[Loss, float]]` mapping a name to `(loss_fn, weight)`; every entry must be a `Loss` instance
-- Each loss owns its own reference target (`ImageTensor`) and is called on the rendered BCHW output only: `loss_fn(last_output)` — the trainer holds no target
-- `exec_epoch` renders the full image once (`sampler.rasterize`), computes losses, one backward pass, then the optimizer step
+- Each loss owns its own reference target (`ImageTensor` or `PatchedImage`) and is called on the rendered patch output only: `loss_fn(patch: ImageTensor, patch_id=...)` — the trainer holds no target
+- `exec_epoch` consumes `sampler.patch_batches(primitive)`, calls `loss_fn(patch: ImageTensor, patch_id=patch_id)` for each patch, does one backward per yielded batch (losses averaged over the epoch's patches), then one optimizer step with regularizers and refinements
+- `Trainer.__init__` enforces that every `ReconstructionLoss` target/weight `PatchedImage` has `coords.matches(sampler.coords)` (device-agnostic); plain `ImageTensor` targets are treated as single patches and resized to the output. `"none"` reduction is rejected for patch accumulation, and mean-reduced losses are averaged over patches while sum-reduced losses are not
 - `OptimizerWrapper(primitive, OptimizerClass, **kwargs)` wraps a torch optimizer; `filter`/`split` keep its state aligned with the primitive
 - Saves trainer state, primitive state, and logs at end of training
 - Handles `KeyboardInterrupt` gracefully
@@ -130,10 +131,10 @@ splx/
 - Regularizers are attached to a primitive via `primitive.add_regularizer(name, regularizer, weight=...)` (`AttributeProximity`, `AttributeRange`, `AttributeMap`, `AttributeAttractor`)
 
 ### Rendering
-- `Sampler` (in `rendering/sampler.py`) renders a primitive over a patch grid: `rasterize()` returns a BCHW tensor, `render()` returns an `ImageTensor`
-- Requires `H`, `W`, `patch_size` for rendering at a specified resolution
-- `Sampler.train_sampler(...)` is a factory classmethod building a sampler for training-time rendering (`low_vram` forced off)
-- `PatchSpec` (in `rendering/patch_spec.py`) holds patch-grid geometry (`size`, `patch_size`, `padding`) shared by `Sampler`
+- `Sampler` (in `rendering/sampler.py`) renders a primitive over a patch grid: `rasterize()` returns a BCHW tensor, `render()` returns an `ImageTensor`, `patch_batches()` yields assembled patch batches with patch IDs for training
+- Takes a `size: Size` (or `size=` keyword), or an image / `PatchedCoords` supplying its size; `size`, `padded_size`, and `set_dimensions` use `Size`. All patching defaults are a single patch (`patch_size=None`, `patches_per_backward=1`) with Hilbert traversal (`hilbert=True`)
+- `Sampler.train_sampler(...)` is a factory classmethod building a sampler for training-time rendering (`low_vram` forced off); accepts the same `Size` / image / `PatchedCoords` arguments and holds the shared `PatchedCoords`
+- `PatchSpec` (re-exported from `utils.img.patches` via `rendering/patch_spec.py`) holds patch-grid geometry (`size`, `patch_size`, `padding`); `PatchedCoords` materializes it into `co_patches`, `co_centers`, `order`, and patch culling dimensions and exposes `matches(other)` for device-agnostic equality; `PatchedImage` pairs an `ImageTensor` with `coords`
 
 ### Callbacks
 - Base `Callback` ABC defines a no-op method for each stage (`train_start`, `train_end`, `epoch_start`, `epoch_end`, `pre_step`, `batch_start`, `batch_end`); subclasses override only the hooks they need, and `Trainer` calls those methods directly

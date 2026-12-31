@@ -19,7 +19,7 @@ from splx.rendering import Sampler
 from splx.training import OptimizerWrapper, Trainer
 from splx.training.losses import L2Loss
 from splx.training.refinement.rules import ThresholdFilter, ThresholdSplit
-from splx.utils.img import ImageTensor
+from splx.utils.img import ImageTensor, Size
 
 
 @pytest.fixture
@@ -146,7 +146,7 @@ def test_trainer_with_multi_primitive_and_refinements(device):
         ThresholdSplit("areas", threshold=areas.median().item(), comparison="UNDER", interval=1)
     )
     target = ImageTensor(torch.rand(1, 3, 16, 16, device=device))
-    sampler = Sampler.train_sampler(16, 16, patch_size=8, device=device)
+    sampler = Sampler.train_sampler(Size(16, 16), patch_size=8, device=device)
     opt = OptimizerWrapper(p, torch.optim.Adam, lr=1e-3)
     trainer = Trainer(
         "multi_interface", p, sampler, opt, {"loss": (L2Loss(target), 1.0)},

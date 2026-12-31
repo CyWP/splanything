@@ -3,6 +3,7 @@
 from .conv import ConvKernel
 from .image import ImageTensor, ImageTensorOperand, Splimage
 from .img_utils import ImgUtils
+from .patches import PatchedCoords, PatchedImage, PatchSpec
 from .types import (
     Axis,
     AxisArg,
@@ -41,6 +42,9 @@ __all__ = [
     "PadMode",
     "PadModeArg",
     "Padding",
+    "PatchSpec",
+    "PatchedCoords",
+    "PatchedImage",
     "Scale",
     "Size",
     "Splimage",

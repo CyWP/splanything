@@ -149,7 +149,7 @@ def test_imagetensor_size_scale_and_padding():
 
 def test_sampler_uses_padding_and_patch_spec():
     pad = Padding(top=4, bottom=4, left=2, right=6)
-    sampler = Sampler(16, 24, patch_size=8, padding=pad)
+    sampler = Sampler(Size(16, 24), patch_size=8, padding=pad)
     assert isinstance(sampler.padding, Padding)
     assert sampler.padding.left == 2 and sampler.padding.right == 6
     assert sampler.padded_dims == (24, 32)

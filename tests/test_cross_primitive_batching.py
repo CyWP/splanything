@@ -29,6 +29,7 @@ from splx.primitives import (
 )
 from splx.primitives.base import primitive_property
 from splx.rendering import BatchedSampler, Sampler
+from splx.utils.img import Size
 
 
 class WeirdPrimitive(Splat):
@@ -111,7 +112,7 @@ def collect_grads(p: Primitive) -> dict[str, Tensor]:
 def test_per_patch_render_matches_batched(name, factory):
     torch.manual_seed(0)
     p = factory()
-    kwargs = dict(H=64, W=96, patch_size=16, device=p.device)
+    kwargs = dict(size=Size(64, 96), patch_size=16, device=p.device)
     with torch.no_grad():
         ref = Sampler(**kwargs).rasterize(p)
         for fused in (False, True):
@@ -123,7 +124,7 @@ def test_per_patch_render_matches_batched(name, factory):
 def test_gradients_match_batched(name, factory):
     torch.manual_seed(0)
     p = factory()
-    kwargs = dict(H=64, W=96, patch_size=16, device=p.device)
+    kwargs = dict(size=Size(64, 96), patch_size=16, device=p.device)
     grads = []
     for fused in (False, True):
         p.zero_grad(set_to_none=True)
@@ -148,7 +149,7 @@ def test_example_primitives_render_per_patch(module_name, monkeypatch):
     torch.manual_seed(0)
     module = importlib.import_module(module_name)
     p = module.get_primitive()
-    kwargs = dict(H=64, W=96, patch_size=16, device=p.device)
+    kwargs = dict(size=Size(64, 96), patch_size=16, device=p.device)
     with torch.no_grad():
         ref = Sampler(**kwargs).rasterize(p)
         out = BatchedSampler(**kwargs, batch_size=4, fused=True).rasterize(p)

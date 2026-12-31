@@ -8,6 +8,7 @@ import torch
 from splx.primitives import GaussianPrimitive
 from splx.rendering import Sampler
 from splx.utils.hilbert import hilbert_order
+from splx.utils.img import Size
 
 
 def test_hilbert_order_square_is_permutation_with_adjacent_steps():
@@ -38,8 +39,8 @@ def test_rasterize_matches_row_major(max_batch, atol):
     """
     torch.manual_seed(0)
     p = GaussianPrimitive(size=32)
-    ref = Sampler(64, 96, patch_size=16, max_batch=max_batch).rasterize(p)
-    other = Sampler(64, 96, patch_size=16, max_batch=max_batch, hilbert=True).rasterize(p)
+    ref = Sampler(Size(64, 96), patch_size=16, max_batch=max_batch, hilbert=False).rasterize(p)
+    other = Sampler(Size(64, 96), patch_size=16, max_batch=max_batch, hilbert=True).rasterize(p)
     assert ref.shape == other.shape == (1, 4, 64, 96)
     torch.testing.assert_close(ref, other, atol=atol, rtol=1e-6)
 
@@ -50,7 +51,7 @@ def test_backward_matches_row_major():
     for hilbert in (True, False):
         torch.manual_seed(1)
         p = GaussianPrimitive(size=16)
-        sampler = Sampler(32, 48, patch_size=16, max_batch=2_000, hilbert=hilbert)
+        sampler = Sampler(Size(32, 48), patch_size=16, max_batch=2_000, hilbert=hilbert)
         sampler.rasterize(p).sum().backward()
         grads.append({n: g.clone() for n, g in p.named_grads()})
 
@@ -64,13 +65,13 @@ def test_groups_cover_every_patch_and_are_compact():
     torch.manual_seed(0)
     p = GaussianPrimitive(size=300)
     S = 16**2
-    base = Sampler(256, 256, patch_size=16)
+    base = Sampler(Size(256, 256), patch_size=16, hilbert=False)
     ps = torch.full((256,), 16, dtype=torch.long)
     hs = torch.full((256,), 256, dtype=torch.long)
     sums = p.patch_mask(base.co_centers, ps, hs, hs).sum(1)
     kwargs = dict(patch_size=16, max_batch=4 * S * int(sums.max()))
-    ref_sampler = Sampler(256, 256, **kwargs)
-    hil_sampler = Sampler(256, 256, hilbert=True, **kwargs)
+    ref_sampler = Sampler(Size(256, 256), hilbert=False, **kwargs)
+    hil_sampler = Sampler(Size(256, 256), hilbert=True, **kwargs)
 
     def groups(s):
         out = []
@@ -98,11 +99,11 @@ def test_set_dimensions_rebuilds_grids_and_order():
     torch.manual_seed(3)
     p = GaussianPrimitive(size=8)
     sampler = Sampler(
-        32, 32, patch_size=16, padding=(0, 0, 0, 4), hilbert=True, max_batch=2_000
+        Size(32, 32), patch_size=16, padding=(0, 0, 0, 4), hilbert=True, max_batch=2_000
     )
     assert sampler._order == hilbert_order(2, 3).tolist()
 
-    sampler.set_dimensions(64, 96)
+    sampler.set_dimensions(Size(64, 96))
     assert sampler.padded_dims == (64, 100)
     assert sampler.co_patches.shape[0] == 28
     assert sampler._order == hilbert_order(4, 7).tolist()

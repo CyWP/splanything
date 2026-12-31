@@ -21,7 +21,7 @@ from splx.training.callbacks import (
 )
 from splx.training.callbacks import preview_window as preview_mod
 from splx.training.losses import L2Loss
-from splx.utils.img import Splimage
+from splx.utils.img import Splimage, Size
 
 HOOKS = (
     "train_start",
@@ -41,7 +41,7 @@ def make_trainer(tmp_path):
     def factory(callbacks, name="probe"):
         prim = RadialFreqPrimitive(size=2)
         target = torch.rand(1, 4, 8, 8)
-        sampler = Sampler.train_sampler(8, 8, patch_size=8, max_batch=10000)
+        sampler = Sampler.train_sampler(Size(8, 8), patch_size=8, max_batch=10000)
         optimizer = OptimizerWrapper(prim, AdamW, lr=0.01)
         trainer = Trainer(
             name=name,
