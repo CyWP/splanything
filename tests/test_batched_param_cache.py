@@ -134,7 +134,7 @@ def test_primitive_property_rejects_non_methods_and_non_primitive_classes():
                 return 1
 
     assert isinstance(exc.value.__cause__, TypeError)
-    assert "must be declared on a Primitive subclass" in str(exc.value.__cause__)
+    assert "must be declared on a Splat subclass" in str(exc.value.__cause__)
 
 
 def test_primitive_property_uncached_and_broadcasted_decorator():

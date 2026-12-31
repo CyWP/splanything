@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import ItemsView
 from contextlib import ExitStack, contextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -12,8 +11,16 @@ from jaxtyping import Bool, Float, Integer
 from torch import Tensor, nn
 
 from ..rendering.sample_output import SampleOutput
-from .base import ParamDef, Primitive, SampleProcessor, nomask, unbatched_method
+from .base import (
+    ParamDef,
+    Primitive,
+    SampleProcessor,
+    nomask,
+    unbatched_method,
+    with_sampling_batch,
+)
 from .mask_stack import Mask, MaskStack, PackedIndices, ValidMask
+from .refinement_mask import BranchMask, RefinementMask, join_path, split_path
 
 if TYPE_CHECKING:
     from ..training.refinement.base import FilterRule, SplitRule
@@ -59,10 +66,8 @@ class MultiPrimitive(Primitive):
             sample_processors: Sample processors broadcast to every child.
             regularizers: Name -> (regularizer, weight) broadcast to every child.
         """
-        nn.Module.__init__(self)
-        self._param_defs: dict[str, ParamDef] = {}
+        super().__init__()
         self.primitives = nn.ModuleDict(primitives)
-        self.register_buffer("_aspect_ratio", torch.tensor(1.0))
         if filter_rules is not None:
             for f in filter_rules:
                 self.add_filter_rule(f)
@@ -112,13 +117,42 @@ class MultiPrimitive(Primitive):
             None.
         """
         nested = self.active
+        outer_indices = self.__dict__.get("_batched_indices") if nested else None
         with ExitStack() as stack:
             si = 0
+            packed_si = 0
             for prim in self.primitives.values():
                 ei = si + len(prim)
-                child_indices = None
-                child_valid = None
-                if indices is not None and not nested:
+                if nested and outer_indices is not None:
+                    B, W = outer_indices.shape
+                    dev = outer_indices.device
+                    outer_valid = self.__dict__.get("_batched_valid")
+                    val = (
+                        torch.ones_like(outer_indices, dtype=torch.bool)
+                        if outer_valid is None
+                        else outer_valid
+                    )
+                    rows = torch.arange(B, device=dev).unsqueeze(1).expand_as(outer_indices)
+                    sel = (outer_indices >= si) & (outer_indices < ei) & val
+                    local_mask = torch.zeros((B, ei - si), dtype=torch.bool, device=dev)
+                    local_mask[
+                        rows[sel], (outer_indices[sel] - si).clamp(min=0, max=ei - si - 1)
+                    ] = True
+                    child_indices, child_valid = MaskStack._pack(
+                        local_mask, width=min(W, ei - si)
+                    )
+                    packed_ei = packed_si + child_indices.shape[1]
+                    inner = mask[..., packed_si:packed_ei]
+                    inner_2d = inner.unsqueeze(0) if inner.ndim == 1 else inner
+                    raw_inner = torch.zeros((B, ei - si), dtype=torch.bool, device=dev)
+                    raw_inner[rows[child_valid], child_indices[child_valid]] = inner_2d[
+                        child_valid
+                    ]
+                    stack.enter_context(
+                        prim.masked(raw_inner if mask.ndim == 2 else raw_inner[0])
+                    )
+                    packed_si = packed_ei
+                elif indices is not None and not nested:
                     dev = indices.device
                     B = 1 if indices.ndim == 1 else indices.shape[0]
                     W = indices.numel() if indices.ndim == 1 else indices.shape[1]
@@ -141,13 +175,15 @@ class MultiPrimitive(Primitive):
                     )
                     if indices.ndim == 1:
                         child_indices, child_valid = child_indices[0], child_valid[0]
-                stack.enter_context(
-                    prim.masked(
-                        mask[..., si:ei],
-                        indices=child_indices,
-                        valid=child_valid,
+                    stack.enter_context(
+                        prim.masked(
+                            mask[..., si:ei],
+                            indices=child_indices,
+                            valid=child_valid,
+                        )
                     )
-                )
+                else:
+                    stack.enter_context(prim.masked(mask[..., si:ei]))
                 si = ei
             yield
 
@@ -159,17 +195,35 @@ class MultiPrimitive(Primitive):
     ):
         """Mask with one padded primitive subset per batch row."""
         mask = MaskStack.mask_from_indices(indices, valid, len(self))
-        with self.masked(mask, indices=indices, valid=valid):
-            yield
+        prev_indices = self.__dict__.get("_batched_indices")
+        prev_valid = self.__dict__.get("_batched_valid")
+        self._batched_indices = indices
+        self._batched_valid = valid
+        try:
+            with self.masked(mask, indices=indices, valid=valid):
+                yield
+        finally:
+            if prev_indices is None:
+                self.__dict__.pop("_batched_indices", None)
+                self.__dict__.pop("_batched_valid", None)
+            else:
+                self._batched_indices = prev_indices
+                self._batched_valid = prev_valid
 
     @contextmanager
     def unmasked(self):
         """Temporarily suspend mask contexts on every child primitive."""
         with ExitStack() as stack:
-            _ = [
+            for prim in self.primitives.values():
                 stack.enter_context(prim.unmasked())
-                for prim in self.primitives.values()
-            ]
+            yield
+
+    @contextmanager
+    def unbatched(self):
+        """Temporarily remove the leading sampling axis from every child."""
+        with ExitStack() as stack:
+            for prim in self.primitives.values():
+                stack.enter_context(prim.unbatched())
             yield
 
     @property
@@ -189,49 +243,18 @@ class MultiPrimitive(Primitive):
             None.
         """
         with ExitStack() as stack:
-            _ = [
+            for prim in self.primitives.values():
                 stack.enter_context(prim.cache_properties())
-                for prim in self.primitives.values()
-            ]
-        yield
-
-    def add_parameter(self, *args, **kwargs):
-        """Unsupported: parameters live in the contained primitives."""
-        raise NotImplementedError(
-            f"This class ('{self.__class__}') is meant as a container for primitives only. Add parameters directly in the contained primitives."
-        )
-
-    def update_parameters(self, updates: dict[str, dict[str, Tensor]]):
-        """Update parameters with new tensors.
-
-        Replaces parameters with new tensors. After update, validates that
-        all per-splat parameters have the same size in their first dimension.
-
-        Args:
-            updates: Dict of Dict mapping parameter names to new tensors.
-
-        Raises:
-            KeyError: If a parameter name is not found.
-            ValueError: If per-splat parameters have inconsistent first-dimension sizes.
-        """
-        for name, updated_params in updates.items():
-            prim = self.primitives[name]
-            prim.update_parameters(updated_params)
+            yield
 
     def clear_cache(self):
-        """Manually clear the property cache."""
+        """Manually clear the property cache on every child."""
         for prim in self.primitives.values():
-            prim._property_cache.clear()
+            prim.clear_cache()
 
     def __len__(self) -> int:
         """Number of primitives in this object."""
         return sum([len(prim) for prim in self.primitives.values()])
-
-    @nomask
-    def _validate_per_splat_sizes(self):
-        """Ensure all per-splat parameters have the same first-dimension size."""
-        for prim in self.primitives.values():
-            prim._validate_per_splat_sizes()
 
     def __getitem__(self, key: str) -> Primitive:
         """Child primitive by name."""
@@ -255,32 +278,36 @@ class MultiPrimitive(Primitive):
 
     @nomask
     @torch.no_grad()
-    def filter(self, keys: dict[str, Bool[Tensor, N]]) -> MultiPrimitive:
+    def filter(self, mask: RefinementMask) -> MultiPrimitive:
         """In-place index selection of per-splat elements.
 
-        Filters primitive parameters to keep only elements matching key.
+        Filters primitive parameters to keep only elements matching ``mask``.
         Modifies the primitive in-place.
 
         Args:
-            key: Boolean mask or integer indices to select.
+            mask: Branch refinement mask keyed by child name; a raw dict of
+                child masks is accepted.
 
         Notes:
             - Only applies to per-splat parameters (shape[0] == len(self)).
             - Used by refinement rules to cull primitives.
         """
-        for name, idx in keys.items():
-            self.primitives[name].filter(idx)
+        mask = RefinementMask.coerce(mask)
+        if mask is None:
+            return self
+        for name, submask in mask.items():
+            self.primitives[name].filter(submask)
         return self
 
     @nomask
     @torch.no_grad()
-    def split(self, idx: dict[str, Bool[Tensor, Ns]]) -> MultiPrimitive:
-        """Split instances at given indices"""
-        for (
-            name,
-            i,
-        ) in idx.items():
-            self.primitives[name].split(i)
+    def split(self, mask: RefinementMask) -> MultiPrimitive:
+        """Split instances at given indices."""
+        mask = RefinementMask.coerce(mask)
+        if mask is None:
+            return self
+        for name, submask in mask.items():
+            self.primitives[name].split(submask)
         return self
 
     def forward(self, co: Float[Tensor, "B Nc 2"]) -> SampleOutput:
@@ -296,6 +323,15 @@ class MultiPrimitive(Primitive):
             - Uses masked per-splat parameters if context is active.
         """
         return SampleOutput.cat(*[p(co) for p in self.primitives.values()])
+
+    @with_sampling_batch
+    def sample_rgb(
+        self,
+        co: Float[Tensor, "B Nc 2"],
+        **kwargs,
+    ) -> Float[Tensor, "B Nc Np 3"]:
+        """Sample per-primitive RGB values by concatenating child values."""
+        return self._sample_rgb(co, **kwargs)
 
     def _sample_rgb(
         self,
@@ -316,6 +352,15 @@ class MultiPrimitive(Primitive):
         return torch.cat(
             [p.sample_rgb(co, **kwargs) for p in self.primitives.values()], dim=2
         )
+
+    @with_sampling_batch
+    def sample_weights(
+        self,
+        co: Float[Tensor, "B Nc 2"],
+        **kwargs,
+    ) -> Float[Tensor, "B Nc Np"]:
+        """Sample per-primitive weights by concatenating child weights."""
+        return self._sample_weights(co, **kwargs)
 
     def _sample_weights(
         self,
@@ -368,22 +413,63 @@ class MultiPrimitive(Primitive):
                     w = weight
                 self.primitives[key].append(prim, weight=w)
             elif not ignore_exclusive:
-                self.primitives[key] = prim
+                self.primitives[key] = prim.copy()
         return self
+
+    @classmethod
+    def cat(cls, primitives: list[MultiPrimitive]) -> MultiPrimitive:
+        """Concatenate named children of several MultiPrimitives into a new one.
+
+        Args:
+            primitives: Containers to append in order.
+
+        Returns:
+            out: New container with children concatenated by name.
+        """
+        out = cls({})
+        for p in primitives:
+            out.append(p)
+        return out
 
     @nomask
     @torch.no_grad()
     def adjust_to_canvas(self, H: int, W: int) -> MultiPrimitive:
-        """Adjust every child to the target aspect ratio (see ``Primitive.adjust_to_canvas``)."""
+        """Adjust every child to the target aspect ratio."""
+        target_ar = torch.tensor(H / W, device=self._aspect_ratio.device)
+        self._aspect_ratio.copy_(target_ar)
         for prim in self.primitives.values():
             prim.adjust_to_canvas(H, W)
+        return self
+
+    @torch.no_grad()
+    def scale(self, factor: float | Float[Tensor, ""]):
+        """Scale every child by ``factor``."""
+        for prim in self.primitives.values():
+            prim.scale(factor)
+
+    def update_parameters(self, updates: dict[str, dict[str, Tensor]]):
+        """Update parameters with new tensors.
+
+        Replaces parameters with new tensors. After update, validates that
+        all per-splat parameters have the same size in their first dimension.
+
+        Args:
+            updates: Dict of Dict mapping parameter names to new tensors.
+
+        Raises:
+            KeyError: If a parameter name is not found.
+            ValueError: If per-splat parameters have inconsistent first-dimension sizes.
+        """
+        for name, updated_params in updates.items():
+            prim = self.primitives[name]
+            prim.update_parameters(updated_params)
 
     @nomask
     def param_groups(self) -> list[dict[str, nn.Parameter | Any]]:
         """Collect children's optimizer param groups.
 
-        Group names are prefixed with ``<child>$$`` so the optimizer can
-        align state with the correct primitive (see OptimizerWrapper).
+        Group names are prefixed with ``<child>$$`` for display; each group's
+        ``"path"`` tuple is the structural key used by ``OptimizerWrapper``.
 
         Returns:
             out: Children's param groups with prefixed names.
@@ -392,41 +478,10 @@ class MultiPrimitive(Primitive):
         for name, prim in self.primitives.items():
             pg = prim.param_groups()
             for g in pg:
-                g["name"] = (
-                    f"{name}$${g['name']}"  # Do not change '$$', needed for OptimizerWrapper (specified in optimizer.py)
-                )
+                g["name"] = join_path((name,), g["name"])
+                g["path"] = (name, *g["path"])
             groups.extend(pg)
         return groups
-
-    def per_splat_parameters(self) -> ItemsView[str, Float[Tensor, "N ..."]]:
-        """Unsupported: access parameters directly in the contained primitives."""
-        raise NotImplementedError(
-            f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
-        )
-
-    def stable_parameters(self) -> ItemsView[str, Float[Tensor, "N ..."]]:
-        """Unsupported: access parameters directly in the contained primitives."""
-        raise NotImplementedError(
-            f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
-        )
-
-    def named_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
-        """Unsupported: access gradients directly in the contained primitives."""
-        raise NotImplementedError(
-            f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
-        )
-
-    def per_splat_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
-        """Unsupported: access gradients directly in the contained primitives."""
-        raise NotImplementedError(
-            f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
-        )
-
-    def stable_grads(self) -> ItemsView[str, Float[Tensor, ...]]:
-        """Unsupported: access gradients directly in the contained primitives."""
-        raise NotImplementedError(
-            f"This class ('{self.__class__}') is meant as a container for primitives only. Access parameters directly in the contained primitives."
-        )
 
     def add_split_rule(self, rule: SplitRule):
         """Register the split rule with every child."""
@@ -469,13 +524,13 @@ class MultiPrimitive(Primitive):
     @nomask
     @unbatched_method
     @torch.no_grad()
-    def check_filter(self) -> dict[str, Bool[Tensor, N]] | None:
+    def check_filter(self) -> RefinementMask | None:
         """Run filter rules on every child.
 
         Mask-independent: children evaluate on their full parameter sets.
 
         Returns:
-            out: Per-child keep masks keyed by child name. None if nothing
+            out: ``BranchMask`` of per-child keep masks. None if nothing
             to cull.
         """
         filtered = {}
@@ -485,18 +540,18 @@ class MultiPrimitive(Primitive):
                 filtered[name] = f
         if len(filtered) == 0:
             return None
-        return filtered
+        return BranchMask(filtered)
 
     @nomask
     @unbatched_method
     @torch.no_grad()
-    def check_split(self) -> dict[Bool[Tensor, N]] | None:
+    def check_split(self) -> RefinementMask | None:
         """Run split rules on every child.
 
         Mask-independent: children evaluate on their full parameter sets.
 
         Returns:
-            out: Per-child split masks keyed by child name. None if nothing
+            out: ``BranchMask`` of per-child split masks. None if nothing
             to split.
         """
         split = {}
@@ -506,22 +561,23 @@ class MultiPrimitive(Primitive):
                 split[name] = s
         if len(split) == 0:
             return None
-        return split
+        return BranchMask(split)
 
     @nomask
     def state_dict(self, *args, **kwargs) -> dict[str, Any]:
         """State dict extended with per-child ParamDef metadata.
 
         ParamDef fields are stored under ``<child>$$<param>`` keys so a
-        reload can rebuild parameter trainability and channels.
+        reload can rebuild parameter trainability and learning-rate modifiers.
 
         Returns:
             out: State dict including ParamDef metadata.
         """
         state = super().state_dict(*args, **kwargs)
+        prefix = kwargs.get("prefix", args[1] if len(args) > 1 else "")
         for name, prim in self.primitives.items():
             for p_name, p_def in prim._param_defs.items():
-                state[f"{name}$${p_name}"] = p_def.to_dict()
+                state[prefix + join_path((name,), p_name)] = p_def.to_dict()
         return state
 
     def _load_from_state_dict(
@@ -543,13 +599,14 @@ class MultiPrimitive(Primitive):
             if not key.startswith(prefix):
                 continue
             suffix = key[len(prefix) :]
-            if "$$" not in suffix:
+            parsed = split_path(suffix)
+            if parsed is None:
                 continue
-            child_name, p_name = suffix.split("$$", 1)
+            child_name, p_name = parsed
+            if child_name not in self.primitives:
+                continue  # belongs to a deeper descendant
             data = state_dict.pop(key, None)
             if data is None:
-                continue
-            if child_name not in self.primitives:
                 continue
             if p_name not in self.primitives[child_name]._param_defs:
                 continue

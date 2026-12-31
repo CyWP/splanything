@@ -5,7 +5,7 @@ import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from ...primitives.base import Primitive
+from ...primitives.base import Splat
 from ...utils.img import ImageTensor
 from .base import Regularizer
 
@@ -58,11 +58,11 @@ class AttributeRange(Regularizer):
         self.max = max.unsqueeze(0) if isinstance(max, Tensor) else max
         self.target = target.unsqueeze(0) if isinstance(target, Tensor) else target
 
-    def compute(self, primitive: Primitive) -> Float[Tensor, " N"]:
+    def compute(self, primitive: Splat) -> Float[Tensor, " N"]:
         """Compute the range regularization.
 
         Args:
-            primitive: Primitive whose named attribute is regularized.
+            primitive: Splat whose named attribute is regularized.
 
         Returns:
             Per-primitive regularization tensor of shape ``(N,)``;

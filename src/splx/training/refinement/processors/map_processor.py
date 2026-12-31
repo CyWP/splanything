@@ -5,7 +5,7 @@ from collections.abc import Callable
 from jaxtyping import Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ....utils.img import ImageTensor
 from ..base import CriterionProcessor, RefinementRule, sample_single_map, validate_single_map
 
@@ -49,7 +49,7 @@ class MapCriterionProcessor(CriterionProcessor):
 
     def apply(
         self,
-        primitive: Primitive,
+        primitive: Splat,
         rule: RefinementRule,
         criterion: Float[Tensor, "N ..."],
         **kwargs,
@@ -57,7 +57,7 @@ class MapCriterionProcessor(CriterionProcessor):
         """Sample map and combine with the criterion.
 
         Args:
-            primitive: Primitive whose coordinates define sample locations.
+            primitive: Splat whose coordinates define sample locations.
             rule: Parent refinement rule (unused by default).
             criterion: Per-primitive criterion (N, ...).
 

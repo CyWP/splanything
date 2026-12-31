@@ -8,7 +8,7 @@ from typing import Literal
 from jaxtyping import Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ..base import CriterionProcessor, RefinementRule
 
 _REDUCTION_FN: dict[str, Callable] = {
@@ -49,7 +49,7 @@ class CriterionReduction(CriterionProcessor):
 
     def apply(
         self,
-        primitive: Primitive,
+        primitive: Splat,
         rule: RefinementRule,
         criterion: Float[Tensor, "N ..."],
         **kwargs,

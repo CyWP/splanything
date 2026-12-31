@@ -16,6 +16,7 @@ from splx.primitives import (
     PolygonPrimitive,
     Primitive,
     RadialFreqPrimitive,
+    Splat,
     StarPrimitive,
 )
 from splx.rendering import BatchedSampler, Sampler
@@ -57,7 +58,7 @@ def _grads(p: Primitive) -> dict[str, Tensor]:
     return out
 
 
-class CustomPrimitive(Primitive):
+class CustomPrimitive(Splat):
     """Minimal custom primitive following the rank-3 sampling contract."""
 
     @property

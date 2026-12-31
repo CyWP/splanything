@@ -6,7 +6,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, primitive_property
+from .base import ParamDef, Splat, primitive_property
 from .initializers.base import (
     InitCtx,
     Initializer,
@@ -43,7 +43,7 @@ class RadialFreqInitializer(Initializer):
     def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
 
 
-class RadialFreqPrimitive(Primitive):
+class RadialFreqPrimitive(Splat):
     """Radial-frequency splat: an isotropic Gaussian with angular ray modulation.
 
     The weight is ``exp(-d**2 / (2*sigma**2)) * modulation * alphas``, where

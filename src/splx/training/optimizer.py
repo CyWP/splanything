@@ -9,117 +9,56 @@ from jaxtyping import Bool
 from torch import Tensor, nn, optim
 
 from ..primitives.base import Primitive
+from ..primitives.refinement_mask import RefinementMask
 
 _logger = getLogger(__name__)
 
 _REINIT_IGNORED_KWARGS = {"params"}
 
-SUBPARAM_SEP = "$$"
-CHILD_SEP = "^^"
+
+def _mask_for_group(
+    path: tuple[str, ...], mask: RefinementMask | None
+) -> Bool[Tensor, "N"] | None:
+    """Return the leaf mask covering a structural group path, or None."""
+    return None if mask is None else mask.for_group(path)
 
 
-def _resolve_subparam_key(name: str, keep_mask) -> "str | None":
-    """Resolve a ``keep_mask`` key for an optimizer group named ``name``.
-
-    A group name matches a ``keep_mask`` key if they are equal or if the
-    group name has the form ``key$$subparam_name`` (with ``$$`` as the
-    separator). The separator is a non-Python-identifier character so it
-    cannot collide with any per-splat parameter name produced by
-    ``Primitive.param_groups``.
-
-    If the group name is prefixed with ``^^`` (it was registered through
-    ``MetaPrimitive.param_groups`` as a child-primitive parameter) the
-    prefix is stripped before matching. ``^^``-prefixed mask keys are
-    ignored: they should not appear in practice and would otherwise mask
-    legitimate matches.
-    """
-    if not isinstance(keep_mask, dict):
-        return None
-    bare_name = name.removeprefix(CHILD_SEP)
-    if bare_name in keep_mask and not bare_name.startswith(CHILD_SEP):
-        return bare_name
-    if SUBPARAM_SEP in bare_name:
-        prefix = bare_name.split(SUBPARAM_SEP, 1)[0]
-        if prefix in keep_mask and not prefix.startswith(CHILD_SEP):
-            return prefix
-    return None
+def _preserve_state(group: dict, new_state: dict, old_state: dict) -> None:
+    """Copy existing optimizer state for every parameter in ``group``."""
+    for p in group["params"]:
+        if p in old_state:
+            new_state[p] = old_state[p]
 
 
 def _resolve_new_group_for_existing(
-    existing_name: str,
+    existing_group: dict,
     new_param_groups: "list[dict]",
-    existing_param_groups: "list[dict] | None" = None,
+    root_path: tuple[str, ...] = (),
 ) -> "tuple[dict | None, str]":
     """Match an existing optimizer group to a ``new_param_groups`` entry.
 
-    Returns ``(new_group, action)`` where ``action`` is one of:
-
-    - ``"update"``: replace the existing group's params with ``new_group``'s
-      params and transfer optimizer state.
-    - ``"preserve"``: keep the existing group's params and state unchanged.
-
-    Matching rules respect two separators:
-
-    - ``^^`` (CHILD_SEP) marks child-primitive parameters that were
-      registered via ``MetaPrimitive.param_groups`` while leaving the
-      child in charge of its own refinement. When both the existing and
-      the new param group carry ``^^``, the match is ``preserve``: the
-      meta-level call must not touch the child's params (its refinement
-      rules run independently on the child primitive directly).
-    - ``$$`` (SUBPARAM_SEP) marks sub-parameters of a ``MultiPrimitive``
-      container (e.g. ``radial$$centroids``). It is used as a fallback
-      when an existing ``^^radial$$centroids`` group must be matched
-      against a child's bare ``centroids`` param group (when the user
-      fires a refinement rule directly on the child).
-
-    The cross-primitive guard is only active when the optimizer already
-    holds some ``^^``-prefixed groups: that means the top-level
-    primitive was a ``MetaPrimitive`` with ``primitive_trainable=True``
-    and could also carry bare names from its own parameters that might
-    collide with bare names coming from a child called directly. In
-    that case, bare-vs-bare exact matches are skipped to avoid
-    accidentally rewriting a meta-owned parameter with a child-owned
-    one. Without that ambiguity (top-level ``MultiPrimitive`` or simple
-    ``Primitive``), bare-vs-bare exact matches are honored as normal.
+    ``root_path`` is the path of the refined primitive relative to the
+    optimizer's root primitive. Full paths are compared by exact equality;
+    exact matches on ``child_owned`` groups preserve state when both the
+    existing and new groups are child-owned (meta-level refinement), and
+    update otherwise (direct descendant refinement). Groups without
+    ``"path"`` fall back to exact name matching.
     """
-    has_caret = existing_name.startswith(CHILD_SEP)
-    bare_existing = existing_name[len(CHILD_SEP) :] if has_caret else existing_name
-    last_component = None
-    if has_caret and SUBPARAM_SEP in bare_existing:
-        last_component = bare_existing.rsplit(SUBPARAM_SEP, 1)[1]
+    existing_path = existing_group.get("path")
+    existing_name = existing_group.get("name")
+    if isinstance(existing_path, tuple):
+        for g in new_param_groups:
+            p = g.get("path")
+            if isinstance(p, tuple) and root_path + p == existing_path:
+                preserve = bool(
+                    existing_group.get("child_owned") and g.get("child_owned")
+                )
+                return g, "preserve" if preserve else "update"
 
-    existing_has_caret_groups = bool(existing_param_groups) and any(
-        isinstance(g.get("name"), str) and g["name"].startswith(CHILD_SEP)
-        for g in existing_param_groups
-    )
-    cross_primitive_guard = (
-        existing_has_caret_groups
-        and not any(
-            isinstance(g.get("name"), str) and g["name"].startswith(CHILD_SEP)
-            for g in new_param_groups
-        )
-        and not has_caret
-    )
-
-    for g in new_param_groups:
-        g_name = g.get("name")
-        if not isinstance(g_name, str):
-            continue
-        g_has_caret = g_name.startswith(CHILD_SEP)
-
-        if has_caret and g_has_caret and g_name == existing_name:
-            return g, "preserve"
-
-        if has_caret and not g_has_caret:
-            if g_name == bare_existing:
+    if existing_name is not None:
+        for g in new_param_groups:
+            if g.get("path") is None and g.get("name") == existing_name:
                 return g, "update"
-            if last_component is not None and g_name == last_component:
-                return g, "update"
-
-        if not has_caret and not g_has_caret and g_name == existing_name:
-            if cross_primitive_guard:
-                continue
-            return g, "update"
 
     return None, "preserve"
 
@@ -212,16 +151,21 @@ class OptimizerWrapper:
     def filter(
         self,
         new_param_groups: list[dict[str, nn.Parameter | Any]],
-        keep_mask: Bool[Tensor, "N"] | dict[str, Bool[Tensor, "N"]],
+        keep_mask: RefinementMask,
+        *,
+        root_path: tuple[str, ...] = (),
     ) -> None:
-        """
-        Filter optimizer state after parameter culling.
+        """Filter optimizer state after parameter culling.
 
-        Assumes:
-        - positional correspondence between old and new params
-        - first-dimension pruning only
+        Args:
+            new_param_groups: Parameter groups from the refined primitive.
+            keep_mask: Keep mask rooted at the refined primitive.
+            root_path: Path of the refined primitive relative to the
+                primitive that initialized this optimizer.
         """
 
+        keep = RefinementMask.coerce(keep_mask)
+        old_state = self._optimizer.state
         new_state = {}
 
         def _filter_group(group, new_params, mask):
@@ -247,12 +191,17 @@ class OptimizerWrapper:
                 new_p = next(param_iter)
                 new_group_params.append(new_p)
 
+                if not group.get("per_splat", True):
+                    if old_p in old_state:
+                        new_state[new_p] = old_state[old_p]
+                    continue
+
                 # transfer optimizer state if it exists
-                if old_p in self._optimizer.state:
-                    old_state = self._optimizer.state[old_p]
+                if old_p in old_state:
+                    state_for_p = old_state[old_p]
                     new_state_for_p = {}
 
-                    for k, v in old_state.items():
+                    for k, v in state_for_p.items():
                         if (
                             isinstance(v, torch.Tensor)
                             and v.ndim > 0
@@ -272,46 +221,25 @@ class OptimizerWrapper:
 
             if name is None:
                 # fallback: assume first new group
-                _filter_group(
-                    group,
-                    new_param_groups[0]["params"],
-                    keep_mask,
-                )
+                fallback = new_param_groups[0]
+                current_mask = _mask_for_group(fallback.get("path", ()), keep)
+                if current_mask is None:
+                    _preserve_state(group, new_state, old_state)
+                    continue
+                _filter_group(group, fallback["params"], current_mask)
                 continue
-
-            matched_key = _resolve_subparam_key(name, keep_mask)
-            if isinstance(keep_mask, dict) and matched_key is None:
-                # No mask covers this group: preserve existing state.
-                for p in group["params"]:
-                    if p in self._optimizer.state:
-                        new_state[p] = self._optimizer.state[p]
-                continue
-
-            current_mask = (
-                keep_mask[matched_key]
-                if isinstance(keep_mask, dict) and matched_key is not None
-                else keep_mask
-            )
 
             new_group, action = _resolve_new_group_for_existing(
-                name,
-                new_param_groups,
-                existing_param_groups=self._optimizer.param_groups,
+                group, new_param_groups, root_path
             )
-            if action == "preserve":
-                for p in group["params"]:
-                    if p in self._optimizer.state:
-                        new_state[p] = self._optimizer.state[p]
+            current_mask = _mask_for_group(
+                new_group.get("path", ()) if new_group is not None else (), keep
+            )
+            if action == "preserve" or current_mask is None:
+                _preserve_state(group, new_state, old_state)
                 continue
 
-            if new_group is None:
-                raise KeyError(f"No matching new_param_group for '{name}'")
-
-            _filter_group(
-                group,
-                new_group["params"],
-                current_mask,
-            )
+            _filter_group(group, new_group["params"], current_mask)
 
         # --- state swap (safe version) ---
         # Keep a defaultdict so PyTorch optimizers can lazily initialize
@@ -321,14 +249,20 @@ class OptimizerWrapper:
     def split(
         self,
         new_param_groups: list[dict[str, nn.Parameter | Any]],
-        split_mask: Bool[Tensor, "N"] | dict[str, Bool[Tensor, "N"]],
+        split_mask: RefinementMask,
+        *,
+        root_path: tuple[str, ...] = (),
     ) -> None:
         """Expand optimizer state after parameter splitting/cloning.
 
-        Assumes:
-        - The original parameter array is preserved in place.
-        - Newly generated splats are appended directly to the trailing end.
+        Args:
+            new_param_groups: Parameter groups from the refined primitive.
+            split_mask: Split mask rooted at the refined primitive.
+            root_path: Path of the refined primitive relative to the
+                primitive that initialized this optimizer.
         """
+        split = RefinementMask.coerce(split_mask)
+        old_state = self._optimizer.state
         new_state = {}
 
         def _split_group(group, new_params, mask):
@@ -354,12 +288,17 @@ class OptimizerWrapper:
                 new_p = next(param_iter)
                 new_group_params.append(new_p)
 
+                if not group.get("per_splat", True):
+                    if old_p in old_state:
+                        new_state[new_p] = old_state[old_p]
+                    continue
+
                 # Transfer and duplicate optimizer state if it exists
-                if old_p in self._optimizer.state:
-                    old_state = self._optimizer.state[old_p]
+                if old_p in old_state:
+                    state_for_p = old_state[old_p]
                     new_state_for_p = {}
 
-                    for k, v in old_state.items():
+                    for k, v in state_for_p.items():
                         if (
                             isinstance(v, torch.Tensor)
                             and v.ndim > 0
@@ -384,46 +323,25 @@ class OptimizerWrapper:
             name = group.get("name")
 
             if name is None:
-                _split_group(
-                    group,
-                    new_param_groups[0]["params"],
-                    split_mask,
-                )
+                fallback = new_param_groups[0]
+                current_mask = _mask_for_group(fallback.get("path", ()), split)
+                if current_mask is None:
+                    _preserve_state(group, new_state, old_state)
+                    continue
+                _split_group(group, fallback["params"], current_mask)
                 continue
-
-            matched_key = _resolve_subparam_key(name, split_mask)
-            if isinstance(split_mask, dict) and matched_key is None:
-                # No mask covers this group: preserve existing state.
-                for p in group["params"]:
-                    if p in self._optimizer.state:
-                        new_state[p] = self._optimizer.state[p]
-                continue
-
-            current_mask = (
-                split_mask[matched_key]
-                if isinstance(split_mask, dict) and matched_key is not None
-                else split_mask
-            )
 
             new_group, action = _resolve_new_group_for_existing(
-                name,
-                new_param_groups,
-                existing_param_groups=self._optimizer.param_groups,
+                group, new_param_groups, root_path
             )
-            if action == "preserve":
-                for p in group["params"]:
-                    if p in self._optimizer.state:
-                        new_state[p] = self._optimizer.state[p]
+            current_mask = _mask_for_group(
+                new_group.get("path", ()) if new_group is not None else (), split
+            )
+            if action == "preserve" or current_mask is None:
+                _preserve_state(group, new_state, old_state)
                 continue
 
-            if new_group is None:
-                raise KeyError(f"No matching new_param_group for '{name}'")
-
-            _split_group(
-                group,
-                new_group["params"],
-                current_mask,
-            )
+            _split_group(group, new_group["params"], current_mask)
 
         # --- state swap ---
         # Keep a defaultdict so PyTorch optimizers can lazily initialize

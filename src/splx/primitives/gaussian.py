@@ -5,7 +5,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, primitive_property
+from .base import ParamDef, Splat, primitive_property
 from .initializers.base import (
     InitCtx,
     Initializer,
@@ -76,7 +76,7 @@ class GaussianInitializer(Initializer):
     def ref_axis(self, ctx: InitCtx): return torch.tensor([-1.0, 0.0])
 
 
-class GaussianPrimitive(Primitive):
+class GaussianPrimitive(Splat):
     """Anisotropic 2D Gaussian splat with a constant per-splat color.
 
     Weight at coordinate ``co`` is ``alpha * exp(-dot1**2 / (2*sigma_1**2))

@@ -6,7 +6,7 @@ import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from ...primitives.base import Primitive
+from ...primitives.base import Splat
 from ...utils.img import ImageTensor
 from .base import Regularizer
 
@@ -77,11 +77,11 @@ class AttributeProximity(Regularizer):
             return data.unsqueeze(-1)
         return data
 
-    def compute(self, primitive: Primitive) -> Float[Tensor, " N"]:
+    def compute(self, primitive: Splat) -> Float[Tensor, " N"]:
         """Compute the proximity regularization.
 
         Args:
-            primitive: Primitive whose named attributes are compared.
+            primitive: Splat whose named attributes are compared.
 
         Returns:
             Per-primitive regularization tensor of shape ``(N,)``;

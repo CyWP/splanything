@@ -6,7 +6,7 @@ import torch
 from jaxtyping import Bool, Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ....utils.img import ImageTensor
 from ..base import CriterionProcessor, SplitRule, sample_single_map, validate_single_map
 
@@ -46,11 +46,11 @@ class MapSplit(SplitRule):
         self.map = validate_single_map(map)
         self.coords_attr = coords_attr
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, N]:
         """Sample the probability map at each primitive's coordinates.
 
         Args:
-            primitive: Primitive whose coordinates define sample locations.
+            primitive: Splat whose coordinates define sample locations.
 
         Returns:
             Per-primitive probabilities (N,).

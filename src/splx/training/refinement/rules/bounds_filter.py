@@ -6,7 +6,7 @@ import torch
 from jaxtyping import Bool, Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ..base import CriterionProcessor, FilterRule
 from .threshold_filter import ThresholdFilter
 
@@ -73,7 +73,7 @@ class BoundsFilter(FilterRule):
             ),
         ]
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, N]:
         """Compute per-primitive minimum distance to the image border.
 
         For the simple case (no ``use_areas``), returns a dummy criterion
@@ -83,7 +83,7 @@ class BoundsFilter(FilterRule):
         adjusted by each primitive's half-extent.
 
         Args:
-            primitive: Primitive to evaluate.
+            primitive: Splat to evaluate.
 
         Returns:
             Border distances (N,) when ``use_areas``, otherwise a dummy tensor.

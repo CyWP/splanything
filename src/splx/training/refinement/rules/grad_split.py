@@ -8,7 +8,7 @@ import torch
 from jaxtyping import Bool, Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ..base import CriterionProcessor, SplitRule
 
 
@@ -64,7 +64,7 @@ class GradSplit(SplitRule):
         self.attr_names = attr_names
         self.weight_by = weight_by
 
-    def _area_weight(self, primitive: Primitive) -> Float[Tensor, "N"]:
+    def _area_weight(self, primitive: Splat) -> Float[Tensor, "N"]:
         """Return the configured area weight, defaulting to ones."""
         n = len(primitive)
         one = torch.ones((n,), device=primitive.device, dtype=primitive.dtype)
@@ -73,11 +73,11 @@ class GradSplit(SplitRule):
         areas = primitive.parameter("areas")
         return areas if self.weight_by == "area" else areas**0.5
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N"]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, "N"]:
         """Aggregate absolute gradient magnitudes, scaled by alpha and area weight.
 
         Args:
-            primitive: Primitive to evaluate.
+            primitive: Splat to evaluate.
 
         Returns:
             Per-primitive aggregated gradient magnitude (N,).

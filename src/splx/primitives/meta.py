@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import torch
 from jaxtyping import Bool, Float, Integer
-from torch import Tensor
+from torch import Tensor, nn
 
 from ..rendering.sample_output import SampleOutput
 from .base import (
     ParamDef,
     Primitive,
     SampleProcessor,
+    Splat,
     nomask,
     primitive_property,
     with_sampling_batch,
 )
+from .refinement_mask import CHILD_SEP
 from .initializers.base import (
     InitCtx,
     Initializer,
@@ -102,7 +105,7 @@ class MetaInitializer(Initializer):
     def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
 
 
-class MetaPrimitive(Primitive):
+class MetaPrimitive(Splat):
     """Per-splat transforms and color/alpha modulation over a child primitive.
 
     Each meta splat owns a local unit-square frame (rotation ``thetas``,
@@ -421,6 +424,80 @@ class MetaPrimitive(Primitive):
         alpha = self._meta_param(self.alphas, meta_idx, meta_row)
         return weights * alpha[:, None]  # (M, Npi)
 
+    def _sample_child(
+        self,
+        co: Float[Tensor, "B Nc 2"],
+        **kwargs,
+    ) -> tuple[Float[Tensor, "B Nc Np 3"], Float[Tensor, "B Nc Np"]]:
+        """Sample child RGB and weights in every meta splat's local frame.
+
+        Coordinates outside a meta splat's unit-square frame or in padded
+        lanes contribute zero and skip child sampling.
+        """
+        B, Nc, _ = co.shape
+        if len(self) == 0:
+            return (
+                torch.zeros((B, Nc, 1, 3), device=self.device, dtype=co.dtype),
+                torch.zeros((B, Nc, 1), device=self.device, dtype=co.dtype),
+            )
+        N = len(self)
+        Np = len(self.primitive)
+        centroids = self.centroids
+        transforms = self.transforms_inverse
+        coords = (
+            torch.einsum(
+                "bnij,bcnj->bcni",
+                transforms,
+                co[:, :, None, :] - centroids[:, None, :, :],
+            )
+            + 0.5
+        )  # (B, Nc, N, 2)
+        inside = ((coords >= 0) & (coords <= 1)).all(dim=-1)  # (B, Nc, N)
+        valid = self._mask_stack.valid
+        if valid is not None:
+            v = valid[:, None, :] if valid.ndim == 2 else valid[None, None, :]
+            inside = inside & v  # (B, Nc, N)
+        flat_coords = coords.reshape(B * Nc * N, 2)
+        inside_flat = inside.reshape(B * Nc * N)
+        rows = (
+            torch.arange(B, device=co.device)
+            .view(B, 1, 1)
+            .expand(B, Nc, N)
+            .reshape(B * Nc * N)
+        )
+        meta_idx = torch.arange(N, device=co.device).repeat(B * Nc)
+        rgb_flat = torch.zeros((B * Nc * N, Np, 3), device=co.device, dtype=co.dtype)
+        w_flat = torch.zeros((B * Nc * N, Np), device=co.device, dtype=co.dtype)
+        if inside_flat.any():
+            kw = {
+                **kwargs,
+                "meta_idx": meta_idx[inside_flat],
+                "meta_row": rows[inside_flat],
+            }
+            rgb_flat[inside_flat] = self._sample_child_rgb(
+                flat_coords[inside_flat], **kw
+            )
+            w_flat[inside_flat] = self._sample_child_weights(
+                flat_coords[inside_flat], **kw
+            )
+        return rgb_flat.view(B, Nc, N * Np, 3), w_flat.view(B, Nc, N * Np)
+
+    @with_sampling_batch
+    def sample_rgb(
+        self, co: Float[Tensor, "B Nc 2"], **kwargs
+    ) -> Float[Tensor, "B Nc Np 3"]:
+        """Sample per-primitive RGB values through all meta splats."""
+        with self.cache_properties():
+            return self._sample_child(co, **kwargs)[0]
+
+    @with_sampling_batch
+    def sample_weights(
+        self, co: Float[Tensor, "B Nc 2"], **kwargs
+    ) -> Float[Tensor, "B Nc Np"]:
+        """Sample per-primitive weights through all meta splats."""
+        with self.cache_properties():
+            return self._sample_child(co, **kwargs)[1]
+
     def forward(self, co: Float[Tensor, "B Nc 2"]) -> SampleOutput:
         """Sample the child primitive under every meta splat's transform.
 
@@ -439,64 +516,24 @@ class MetaPrimitive(Primitive):
             - Coordinates outside a meta splat's local frame contribute
               zero (weight 0) and skip child sampling.
         """
-        B, Nc, _ = co.shape
         if len(self) == 0:
             return SampleOutput(
-                rgb=torch.zeros((B, Nc, 1, 3), device=self.device, dtype=co.dtype),
-                weights=torch.zeros((B, Nc, 1), device=self.device, dtype=co.dtype),
+                rgb=torch.zeros(
+                    (co.shape[0], co.shape[1], 1, 3),
+                    device=self.device,
+                    dtype=co.dtype,
+                ),
+                weights=torch.zeros(
+                    (co.shape[0], co.shape[1], 1), device=self.device, dtype=co.dtype
+                ),
                 co=co,
             )
-        co_t = self._co_transform(co)
         with self.cache_properties():
-            N = len(self)
-            Np = len(self.primitive)
-            centroids = self.centroids
-            transforms = self.transforms_inverse
-            coords = (
-                torch.einsum(
-                    "bnij,bcnj->bcni",
-                    transforms,
-                    co_t[:, :, None, :] - centroids[:, None, :, :],
-                )
-                + 0.5
-            )  # (B, Nc, N, 2)
-            inside = ((coords >= 0) & (coords <= 1)).all(dim=-1)  # (B, Nc, N)
-            valid = self._mask_stack.valid
-            if valid is not None:
-                v = valid[:, None, :] if valid.ndim == 2 else valid[None, None, :]
-                inside = inside & v  # (B, Nc, N)
-            flat_coords = coords.reshape(B * Nc * N, 2)
-            inside_flat = inside.reshape(B * Nc * N)
-            rows = (
-                torch.arange(B, device=co.device)
-                .view(B, 1, 1)
-                .expand(B, Nc, N)
-                .reshape(B * Nc * N)
-            )
-            meta_idx = torch.arange(N, device=co.device).repeat(B * Nc)
-            rgb_flat = torch.zeros(
-                (B * Nc * N, Np, 3), device=co.device, dtype=co.dtype
-            )
-            w_flat = torch.zeros((B * Nc * N, Np), device=co.device, dtype=co.dtype)
-            if inside_flat.any():
-                kw = dict(
-                    meta_idx=meta_idx[inside_flat],
-                    meta_row=rows[inside_flat],
-                )
-                rgb_flat[inside_flat] = self._sample_child_rgb(
-                    flat_coords[inside_flat], **kw
-                )
-                w_flat[inside_flat] = self._sample_child_weights(
-                    flat_coords[inside_flat], **kw
-                )
-            sample = SampleOutput(
-                rgb=rgb_flat.view(B, Nc, N * Np, 3),
-                weights=w_flat.view(B, Nc, N * Np),
-                co=co,
-            )
-            for proc in self._sample_processors:
-                sample = proc(sample, self)
-            return sample
+            rgb, weights = self._sample_child(self._co_transform(co))
+        sample = SampleOutput(rgb=rgb, weights=weights, co=co)
+        for proc in self._sample_processors:
+            sample = proc(sample, self)
+        return sample
 
     def compute_regularization(self) -> dict[str, Float[Tensor, ""]]:
         """Evaluate regularizers on self and (if trainable) the child.
@@ -528,18 +565,35 @@ class MetaPrimitive(Primitive):
         self.primitive.train(mode and self.primitive_trainable)
         return self
 
+    @contextmanager
+    def cache_properties(self):
+        """Context manager enabling caching on this primitive and its child.
+
+        Yields:
+            None.
+        """
+        with super().cache_properties(), self.primitive.cache_properties():
+            yield
+
+    @classmethod
+    def cat(cls, primitives: list[MetaPrimitive]) -> MetaPrimitive:
+        """Unsupported: a MetaPrimitive wraps a single child primitive."""
+        raise NotImplementedError("MetaPrimitive.cat cannot combine child primitives")
+
     @nomask
     def param_groups(self) -> list[dict[str, nn.Parameter]]:
-        """Optimizer param groups; child groups (if trainable) get ``^^``-prefixed names.
+        """Optimizer param groups; child groups (if trainable) are child-rooted.
 
         Returns:
-            out: Own groups plus child groups; the ``^^`` prefix lets
-            OptimizerWrapper treat child params as a sub-primitive.
+            out: Own groups plus child groups with ``"primitive"`` prepended
+            to their structural paths.
         """
         groups = super().param_groups()
         if self.primitive_trainable:
             pg = self.primitive.param_groups()
             for g in pg:
-                g["name"] = f"^^{g['name']}"
+                g["name"] = CHILD_SEP + g["name"]
+                g["path"] = ("primitive", *g["path"])
+                g["child_owned"] = True
             groups.extend(pg)
         return groups

@@ -22,7 +22,7 @@ class MappedSampleProcessor(SampleProcessor):
         self,
         processor: SampleProcessor,
         proc_map: ImageTensor,
-        proc_fn: Callable[[SampleOutput, Primitive, Float[Tensor, Np]], SampleOutput] | None = None,
+        proc_fn: Callable[[SampleOutput, Splat, Float[Tensor, Np]], SampleOutput] | None = None,
         coords_attr: str = "adjusted_coords",
     ):
         """Initialize the processor.
@@ -33,7 +33,7 @@ class MappedSampleProcessor(SampleProcessor):
             proc_fn: Optional custom (sample, primitive, sampled_vals) ->
                 SampleOutput; defaults to multiplying weights by the
                 sampled values.
-            coords_attr: Primitive attribute providing coordinates (N, 2)
+            coords_attr: Attribute providing coordinates (N, 2)
                 for sampling ``proc_map``.
         """
         self._processor = processor
@@ -44,13 +44,13 @@ class MappedSampleProcessor(SampleProcessor):
     def process(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
     ) -> SampleOutput:
         """Apply the upstream processor, then scale weights by the map lookup.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
 
         Returns:
             Transformed SampleOutput.
@@ -71,14 +71,14 @@ class MappedSampleProcessor(SampleProcessor):
     def process_map(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
         sampled_vals: Float[Tensor, Np],
     ) -> SampleOutput:
         """Scale weights by per-primitive sampled map values.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
             sampled_vals: Per-primitive map samples (Np,).
 
         Returns:

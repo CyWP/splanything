@@ -4,7 +4,7 @@
 from jaxtyping import Float
 from torch import Tensor, nn
 
-from ...primitives.base import Primitive
+from ...primitives.base import Splat
 from ...utils.img import ImageTensor
 
 
@@ -12,7 +12,7 @@ class Regularizer(nn.Module):
     """Base class for primitive regularizers.
 
     A Regularizer computes a scalar value penalising some structural
-    property of a ``Primitive``'s parameters (e.g., per-attribute
+    property of a ``Splat``'s parameters (e.g., per-attribute
     spread or attribute range).
 
     Notes:
@@ -50,7 +50,7 @@ class Regularizer(nn.Module):
         self._coords_attr = coords_attr
 
     @staticmethod
-    def _attr(primitive: Primitive, name: str) -> Tensor:
+    def _attr(primitive: Splat, name: str) -> Tensor:
         """Fetch a per-splat parameter or property with the leading axis removed.
 
         Both per-splat parameters and properties always carry a leading
@@ -58,11 +58,11 @@ class Regularizer(nn.Module):
         """
         return primitive.parameter(name)[0]
 
-    def compute(self, primitive: Primitive) -> Float[Tensor, " N"]:
+    def compute(self, primitive: Splat) -> Float[Tensor, " N"]:
         """Compute unweighted per-primitive regularization values.
 
         Args:
-            primitive: Primitive whose parameters are evaluated.
+            primitive: Splat whose parameters are evaluated.
 
         Returns:
             Per-primitive regularization tensor of shape ``(N,)``.
@@ -73,7 +73,7 @@ class Regularizer(nn.Module):
 
     def forward(
         self,
-        primitive: Primitive,
+        primitive: Splat,
         co: Float[Tensor, "N 2"] | None = None,
         weight_map: ImageTensor | None = None,
         **kwargs,
@@ -81,7 +81,7 @@ class Regularizer(nn.Module):
         """Compute the regularization, optionally weighted by ``weight_map``.
 
         Args:
-            primitive: Primitive whose parameters are evaluated.
+            primitive: Splat whose parameters are evaluated.
             co: Optional coordinates used to sample ``weight_map``.
                 Defaults to ``primitive.centroids`` when ``weight_map``
                 is set and ``co`` is not provided.

@@ -8,7 +8,7 @@ import torch
 from jaxtyping import Bool, Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ....utils.img import ImageTensor
 from ..base import (
     CriterionProcessor,
@@ -104,11 +104,11 @@ class PrimitiveFloor(SplitRule):
         self.descending = descending
         self.coords_attr = coords_attr
 
-    def can_apply(self, primitive: Primitive, **kwargs) -> bool:
+    def can_apply(self, primitive: Splat, **kwargs) -> bool:
         """Only fire when the primitive actually falls below the floor."""
         return len(primitive) < self.min_length
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, N]:
         """Compute per-primitive score used to rank split candidates.
 
         Returns a tensor of length ``N`` with one score per primitive.
@@ -117,7 +117,7 @@ class PrimitiveFloor(SplitRule):
         ``k`` lowest scores).
 
         Args:
-            primitive: Primitive being evaluated.
+            primitive: Splat being evaluated.
 
         Returns:
             Per-primitive scores (N,).

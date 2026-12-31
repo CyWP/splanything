@@ -102,7 +102,7 @@ def test_check_filter_and_standalone_rule_run_unbatched():
         p.alphas.copy_(torch.tensor([0.1, 0.9, 0.8]))
     rule = ShapeCheck(interval=1)
     p.add_filter_rule(rule)
-    assert torch.equal(p.check_filter(), torch.tensor([False, True, True]))
+    assert torch.equal(p.check_filter().as_leaf(), torch.tensor([False, True, True]))
     rule(p)
 
 
@@ -113,7 +113,7 @@ def test_threshold_filter_and_split_per_primitive():
     keep = ThresholdFilter("alphas", 0.1, interval=1)(p)
     assert torch.equal(keep, torch.tensor([False, True, False, True]))
     p.add_filter_rule(ThresholdFilter("alphas", 0.1, interval=1))
-    assert torch.equal(p.check_filter(), torch.tensor([False, True, False, True]))
+    assert torch.equal(p.check_filter().as_leaf(), torch.tensor([False, True, False, True]))
 
     split = ThresholdSplit("areas", 0.01, interval=1)(p)
     assert torch.equal(split, torch.tensor([True, True, True, True]))

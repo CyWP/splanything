@@ -4,7 +4,7 @@
 from jaxtyping import Float
 from torch import Tensor
 
-from ...primitives.base import Primitive
+from ...primitives.base import Splat
 from ...utils.img import ImageTensor
 from .base import Regularizer
 
@@ -58,11 +58,11 @@ class AttributeMap(Regularizer):
         self.attr = attr
         self.coord_attr = coord_attr
 
-    def compute(self, primitive: Primitive) -> Float[Tensor, " N"]:
+    def compute(self, primitive: Splat) -> Float[Tensor, " N"]:
         """Compute the map-based regularization.
 
         Args:
-            primitive: Primitive whose named attribute is compared
+            primitive: Splat whose named attribute is compared
                 against the sampled map.
 
         Returns:

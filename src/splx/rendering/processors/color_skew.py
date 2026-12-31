@@ -12,7 +12,7 @@ from ..sample_output import SampleOutput
 from .base import SampleProcessor
 
 if TYPE_CHECKING:
-    from ...primitives.base import Primitive
+    from ...primitives.base import Splat
 
 _REDUCTION_FN = {
     "MIN": lambda x: x.min(dim=-1).values,
@@ -61,13 +61,13 @@ class ColorSkewSampleProcessor(SampleProcessor):
     def process(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
     ) -> SampleOutput:
         """Re-weight primitives by proximity to the target colors.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
 
         Returns:
             Transformed SampleOutput with proximity-scaled weights.

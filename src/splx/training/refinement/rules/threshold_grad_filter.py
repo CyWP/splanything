@@ -7,7 +7,7 @@ from typing import Literal
 from jaxtyping import Bool, Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ..base import CriterionProcessor, FilterRule
 
 
@@ -52,11 +52,11 @@ class ThresholdGradFilter(FilterRule):
         self.comparison = comparison
         self.method = method
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N ..."]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, "N ..."]:
         """Read the absolute gradient of the named attribute.
 
         Args:
-            primitive: Primitive to evaluate.
+            primitive: Splat to evaluate.
 
         Returns:
             Gradient magnitudes (N, ...).

@@ -8,7 +8,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, primitive_property
+from .base import ParamDef, Splat, primitive_property
 from .initializers.base import (
     InitCtx,
     Initializer,
@@ -39,7 +39,7 @@ class StarInitializer(Initializer):
     def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
 
 
-class StarPrimitive(Primitive):
+class StarPrimitive(Splat):
     """Star-shaped primitive with exponential radial falloff.
 
     Weight at coordinate ``co`` is ``alpha * exp(-dist / angular_range)``,
@@ -59,7 +59,7 @@ class StarPrimitive(Primitive):
     Construction:
         StarPrimitive(size, n_axes=2, **kwargs): ``n_axes`` sets the
         number of ray pairs; other kwargs are forwarded to
-        ``Primitive.__init__``.
+        ``Splat.__init__``.
     """
 
     def __init__(
@@ -73,7 +73,7 @@ class StarPrimitive(Primitive):
         Args:
             size: Number of primitives.
             n_axes: Number of star points.
-            **kwargs: Forwarded to ``Primitive.__init__``.
+            **kwargs: Forwarded to ``Splat.__init__``.
         """
         self._n_axes = n_axes
         super().__init__(size=size, **kwargs)

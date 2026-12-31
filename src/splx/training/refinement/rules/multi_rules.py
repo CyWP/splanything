@@ -11,7 +11,7 @@ import torch
 from jaxtyping import Bool, Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ..base import CriterionProcessor, FilterRule, SplitRule
 
 _logger = logging.getLogger(__name__)
@@ -74,31 +74,31 @@ class MultiFilterRule(FilterRule):
         for rule in self.rules:
             rule.add_processor(processor)
 
-    def register(self, primitive: Primitive) -> None:
+    def register(self, primitive: Splat) -> None:
         """Register the primitive on this rule and all children.
 
         Args:
-            primitive: Primitive to register.
+            primitive: Splat to register.
         """
         super().register(primitive)
         for rule in self.rules:
             rule.register(primitive)
 
-    def unregister(self, primitive: Primitive) -> None:
+    def unregister(self, primitive: Splat) -> None:
         """Remove the primitive from this rule and all children.
 
         Args:
-            primitive: Primitive to unregister.
+            primitive: Splat to unregister.
         """
         super().unregister(primitive)
         for rule in self.rules:
             rule.unregister(primitive)
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, N]:
         """Placeholder criterion; combination happens in ``apply``.
 
         Args:
-            primitive: Primitive to evaluate.
+            primitive: Splat to evaluate.
 
         Returns:
             All-True keep mask (N,).
@@ -109,11 +109,11 @@ class MultiFilterRule(FilterRule):
         """Return the criterion unchanged (unused by ``apply``)."""
         return criterion
 
-    def apply(self, primitive: Primitive, **kwargs) -> Bool[Tensor, N] | None:
+    def apply(self, primitive: Splat, **kwargs) -> Bool[Tensor, N] | None:
         """Invoke child rules and combine their keep masks.
 
         Args:
-            primitive: Primitive to evaluate.
+            primitive: Splat to evaluate.
 
         Returns:
             Combined keep mask (N,), or None if no child fired.
@@ -176,31 +176,31 @@ class MultiSplitRule(SplitRule):
         for rule in self.rules:
             rule.add_processor(processor)
 
-    def register(self, primitive: Primitive) -> None:
+    def register(self, primitive: Splat) -> None:
         """Register the primitive on this rule and all children.
 
         Args:
-            primitive: Primitive to register.
+            primitive: Splat to register.
         """
         super().register(primitive)
         for rule in self.rules:
             rule.register(primitive)
 
-    def unregister(self, primitive: Primitive) -> None:
+    def unregister(self, primitive: Splat) -> None:
         """Remove the primitive from this rule and all children.
 
         Args:
-            primitive: Primitive to unregister.
+            primitive: Splat to unregister.
         """
         super().unregister(primitive)
         for rule in self.rules:
             rule.unregister(primitive)
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, N]:
         """Placeholder criterion; combination happens in ``apply``.
 
         Args:
-            primitive: Primitive to evaluate.
+            primitive: Splat to evaluate.
 
         Returns:
             All-True mask (N,).
@@ -211,11 +211,11 @@ class MultiSplitRule(SplitRule):
         """Return the criterion unchanged (unused by ``apply``)."""
         return criterion > 0
 
-    def apply(self, primitive: Primitive, **kwargs) -> Bool[Tensor, N]:
+    def apply(self, primitive: Splat, **kwargs) -> Bool[Tensor, N]:
         """Invoke child rules and combine their split masks.
 
         Args:
-            primitive: Primitive to evaluate.
+            primitive: Splat to evaluate.
 
         Returns:
             Combined split mask (N,); all-False if no child fired.

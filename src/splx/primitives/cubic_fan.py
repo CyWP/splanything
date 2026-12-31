@@ -6,7 +6,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, primitive_property
+from .base import ParamDef, Splat, primitive_property
 from .initializers.base import (
     InitCtx,
     Initializer,
@@ -80,7 +80,7 @@ class CubicFanInitializer(Initializer):
     def ref_axis(self, ctx: InitCtx): return torch.tensor([-1.0, 0.0])
 
 
-class CubicFanPrimitive(Primitive):
+class CubicFanPrimitive(Splat):
     """Oriented two-color gradient fan.
 
     ``R`` rotates ``ref_axis`` by ``2 * pi * thetas`` to get two

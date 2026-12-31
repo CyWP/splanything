@@ -122,25 +122,6 @@ class TrainerLogHandler(logging.Handler):
         super().close()
 
 
-def _reindex_split(split, keep):
-    """Re-index split masks into post-filter row space.
-
-    Both arguments are boolean tensors (single primitive) or dicts of
-    them keyed by child name (``MultiPrimitive``). Split judgements are
-    computed pre-filter; filtering removes rows, so a split mask must be
-    re-indexed by its child's keep mask wherever that child was filtered.
-    """
-    if isinstance(split, Tensor):
-        return split if not isinstance(keep, Tensor) else split[keep]
-    if isinstance(keep, Tensor):
-        return split
-    composed = {}
-    for name, s in split.items():
-        k = keep.get(name)
-        composed[name] = s if k is None else _reindex_split(s, k)
-    return composed
-
-
 class Trainer:
     """Training orchestrator for primitive-based image reconstruction.
 
@@ -192,8 +173,6 @@ class Trainer:
             base_folder: Base directory for checkpoints and logs.
             scheduler: Optional LR scheduler stepped once per epoch.
             low_vram: If True, rendering intermediates are moved to CPU.
-            adjust_prim: If True, resize the primitive to the sampler
-                canvas via ``adjust_to_canvas`` on init.
 
         Raises:
             ValueError: If any loss entry is not a :class:`Loss` instance.
@@ -397,20 +376,27 @@ class Trainer:
         """Evaluate filter and split rules on the current primitive, then apply
         the masks and update the optimizer state after the epoch step.
         """
+        p = self.primitive
+        keep = p.check_filter()
+        split = p.check_split()
+        backup = p.copy() if (keep is not None or split is not None) else None
         try:
-            p = self.primitive
-            keep = p.check_filter()
-            split = p.check_split()
             yield
         finally:
-            if keep is not None:
-                p.filter(keep)
-                self.optimizer.filter(p.param_groups(), keep)
-            if split is not None:
+            if backup is None:
+                return
+            try:
                 if keep is not None:
-                    split = _reindex_split(split, keep)
-                p.split(split)
-                self.optimizer.split(p.param_groups(), split)
+                    p.filter(keep)
+                    self.optimizer.filter(p.param_groups(), keep)
+                if split is not None:
+                    if keep is not None:
+                        split = split.reindex(keep)
+                    p.split(split)
+                    self.optimizer.split(p.param_groups(), split)
+            except Exception:
+                p.load_state_dict(backup.state_dict(), strict=False)
+                raise
 
     def log_stat(self, key: str, val: Any):
         """Log a scalar value for current epoch.

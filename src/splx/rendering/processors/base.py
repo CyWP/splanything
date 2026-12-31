@@ -11,11 +11,11 @@ from torch import Tensor
 from ..sample_output import SampleOutput
 
 if TYPE_CHECKING:
-    from ...primitives.base import Primitive
+    from ...primitives.base import Splat
 
 
 def centroid_diffs(
-    primitive: Primitive,
+    primitive: Splat,
     sample: SampleOutput,
     ref_coords: Float[Tensor, "Nc 2"] | None = None,
 ) -> Float[Tensor, "B Nc Np 2"]:
@@ -37,13 +37,13 @@ class SampleProcessor(ABC):
     def process(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
     ) -> SampleOutput:
         """Transform a SampleOutput.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
 
         Returns:
             Transformed SampleOutput.
@@ -52,13 +52,13 @@ class SampleProcessor(ABC):
     def __call__(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
     ) -> SampleOutput:
         """Dispatch to ``process``.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
 
         Returns:
             Transformed SampleOutput.

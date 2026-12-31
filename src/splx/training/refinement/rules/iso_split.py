@@ -3,7 +3,7 @@
 from jaxtyping import Bool, Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ..base import CriterionProcessor, SplitRule
 
 
@@ -36,11 +36,11 @@ class IsoSplit(SplitRule):
         super().__init__(interval=interval, processors=processors)
         self.threshold = threshold
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N"]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, "N"]:
         """Compute per-primitive scale ratios.
 
         Args:
-            primitive: Primitive to evaluate.
+            primitive: Splat to evaluate.
 
         Returns:
             Scale ratios (N,) = ``scales[0] / (scales[1] + 1e-8)``.

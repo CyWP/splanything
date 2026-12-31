@@ -11,13 +11,13 @@ from jaxtyping import Bool, Float
 from torch import Tensor
 
 if TYPE_CHECKING:
-    from ...primitives.base import Primitive
+    from ...primitives.base import Splat
 
 
 class _UnbatchedPrimitive:
     """1D per-splat view of a ``Primitive`` for splitters."""
 
-    def __init__(self, primitive: Primitive):
+    def __init__(self, primitive: Splat):
         self._primitive = primitive
 
     def __getattr__(self, name: str) -> Any:
@@ -200,14 +200,14 @@ class Splitter:
 
     def __call__(
         self,
-        primitive: Primitive,
+        primitive: Splat,
         mask: Bool[Tensor, "N"],
         params: dict[str, Float[Tensor, "N ..."]],
     ) -> dict[str, Float[Tensor, "N+N_split ..."]]:
         """Split selected instances in one pass.
 
         Args:
-            primitive: Primitive being split.
+            primitive: Splat being split.
             mask: Boolean mask (N,) marking instances to split.
             params: Full raw per-splat parameters (N, ...) keyed by name.
 

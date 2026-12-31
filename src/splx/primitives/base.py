@@ -1,4 +1,4 @@
-"""Base ``Primitive`` class: parameter registration, mask-aware access, sampling, and refinement plumbing."""
+"""Primitive interface and flat-parameter Splat base class."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import functools
 import inspect
 import logging
 import math
+from abc import ABC, abstractmethod
 from collections.abc import Callable, ItemsView
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from ..rendering.processors.base import SampleProcessor
 from ..rendering.sample_output import SampleOutput
 from .initializers.base import Initializer
 from .mask_stack import Mask, MaskStack, PackedIndices, ValidMask
+from .refinement_mask import LeafMask, RefinementMask
 from .splitters.base import Splitter
 
 if TYPE_CHECKING:
@@ -31,7 +33,7 @@ _logger = logging.getLogger(__name__)
 
 
 class _PrimitiveProperty:
-    """Descriptor backing :func:`primitive_property` on :class:`Primitive`."""
+    """Descriptor backing :func:`primitive_property` on :class:`Splat`."""
 
     def __init__(self, func: Callable[..., Any], *, per_splat: bool, cached: bool):
         if not inspect.isfunction(func):
@@ -44,19 +46,19 @@ class _PrimitiveProperty:
 
     def __set_name__(self, owner: type, name: str):
         # __init__ runs inside the class body before `owner` exists; this is
-        # the first point where the Primitive subclass can be checked. The
-        # `Primitive` class itself is not bound in globals yet during its own
-        # creation, so accept it by identity of name and module.
+        # the first point where the Splat subclass can be checked. The `Splat`
+        # class itself is not bound in globals yet during its own creation, so
+        # accept it by identity of name and module.
         self.name = name
-        if owner.__name__ == "Primitive" and owner.__module__ == __name__:
+        if owner.__name__ == "Splat" and owner.__module__ == __name__:
             return
-        if not (isinstance(owner, type) and issubclass(owner, Primitive)):
+        if not (isinstance(owner, type) and issubclass(owner, Splat)):
             raise TypeError(
-                f"primitive_property {name!r} must be declared on a Primitive "
+                f"primitive_property {name!r} must be declared on a Splat "
                 f"subclass, got {owner.__name__}"
             )
 
-    def _compute(self, instance: Primitive) -> Any:
+    def _compute(self, instance: Splat) -> Any:
         if not self.cached:
             return self.func(instance)
         cache = instance._property_cache
@@ -67,7 +69,7 @@ class _PrimitiveProperty:
             cache[self.name] = value
         return value
 
-    def __get__(self, instance: Primitive | None, owner: type[Primitive]) -> Any:
+    def __get__(self, instance: Splat | None, owner: type[Splat]) -> Any:
         if instance is None:
             return self
         return self._compute(instance)
@@ -94,20 +96,12 @@ def primitive_property(*, per_splat: bool, cached: bool):
 
 
 def with_sampling_batch(method):
-    """Explicit marker: per-splat parameters already carry a leading axis.
-
-    Retained as a declaration on sampling methods; no context switch is needed
-    since ``MaskStack.gather()`` always returns ``(B, ...)``.
-    """
+    """Mark a sampling method whose per-splat inputs carry a leading batch axis."""
     return method
 
 
 def with_sampling_batch_result(method):
-    """Explicit marker: results already carry a leading batch axis.
-
-    Retained as a declaration alongside ``with_sampling_batch``; no context
-    switch is needed since ``MaskStack.gather()`` always returns ``(B, ...)``.
-    """
+    """Mark a sampling method whose results carry a leading batch axis."""
     return method
 
 
@@ -158,16 +152,16 @@ class ParamDef:
     Attributes:
         per_splat (bool): Whether the parameter has a per-primitive first dimension.
         trainable (bool): Registered as ``nn.Parameter`` if True, buffer otherwise.
-        channels (Optional[Tuple[int]]): Trailing shape per primitive; None lets
+        channels (Optional[tuple[int]]): Trailing shape per primitive; None lets
             the initializer decide.
         lr_mod (float): Per-parameter learning-rate modifier.
-        scalable (bool): Whether ``Primitive.scale`` multiplies this parameter by
+        scalable (bool): Whether ``Splat.scale`` multiplies this parameter by
             sqrt(factor).
     """
 
     per_splat: bool
     trainable: bool
-    channels: Tuple[int] | None = None
+    channels: tuple[int] | None = None
     lr_mod: float = 1.0
     scalable: bool = False
 
@@ -198,8 +192,375 @@ class ParamDef:
         return cls(**d)
 
 
-class Primitive(nn.Module):
-    """Base class for trainable geometric primitives.
+class Primitive(nn.Module, ABC):
+    """Interface for splat collections: leaf primitives and containers.
+
+    Defines the common contract used by rendering and training: mask
+    contexts, sampling into ``SampleOutput``, patch culling, refinement,
+    optimizer parameter groups, and regularization. Subclasses supply the
+    concrete behavior for their flat parameters or child primitives.
+
+    Notes:
+        - ``check_filter``/``check_split`` are mask-independent: they always
+          evaluate on the full parameter set.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._filter_rules: list[FilterRule] = []
+        self._split_rules: list[SplitRule] = []
+        self._sample_processors: list[SampleProcessor] = []
+        self._regularizers: dict[str, tuple[Regularizer, float]] = {}
+        self._param_defs: dict[str, ParamDef] = {}
+        self.register_buffer("_aspect_ratio", torch.tensor(1.0))
+
+    @property
+    def device(self) -> torch.device:
+        """Device of the first registered parameter or buffer."""
+        for p in self.parameters():
+            return p.device
+        for b in self.buffers():
+            return b.device
+        raise RuntimeError("Module has no parameters or buffers")
+
+    @property
+    def dtype(self) -> torch.dtype:
+        """dtype of the first registered parameter or buffer."""
+        for p in self.parameters():
+            return p.dtype
+        for b in self.buffers():
+            return b.dtype
+        raise RuntimeError("Module has no parameters or buffers")
+
+    @abstractmethod
+    @contextmanager
+    def masked(
+        self,
+        mask: Mask,
+        *,
+        indices: PackedIndices | None = None,
+        valid: ValidMask | None = None,
+    ):
+        """Context manager for implicit masking of splat parameters.
+
+        Args:
+            mask: Boolean keep-mask over raw primitive indices, 1D or 2D.
+            indices: Precomputed packed indices for an outer context;
+                ignored in nested contexts.
+            valid: Validity mask matching ``indices``.
+
+        Yields:
+            None.
+        """
+
+    @abstractmethod
+    @contextmanager
+    def masked_batched(
+        self,
+        indices: Integer[Tensor, "B W"],
+        valid: Bool[Tensor, "B W"],
+    ):
+        """Mask with one padded primitive subset per batch row.
+
+        Args:
+            indices: Raw-parameter indices per row (B, W).
+            valid: Boolean validity mask (B, W).
+
+        Yields:
+            None.
+        """
+
+    @abstractmethod
+    @contextmanager
+    def unmasked(self):
+        """Temporarily disable masking.
+
+        Yields:
+            None.
+        """
+
+    @abstractmethod
+    @contextmanager
+    def unbatched(self):
+        """Temporarily remove the leading sampling axis from per-splat values.
+
+        Yields:
+            None.
+        """
+
+    @property
+    @abstractmethod
+    def active(self) -> bool:
+        """Whether an implicit mask context is active."""
+
+    @abstractmethod
+    @contextmanager
+    def cache_properties(self):
+        """Context manager enabling caching of derived properties.
+
+        Yields:
+            None.
+        """
+
+    @abstractmethod
+    def clear_cache(self):
+        """Manually clear cached derived properties."""
+
+    @abstractmethod
+    def __len__(self) -> int:
+        """Number of primitives in this object."""
+
+    @abstractmethod
+    def forward(self, co: Float[Tensor, "B Nc 2"]) -> SampleOutput:
+        """Sample values at a batch of coordinate sets.
+
+        Args:
+            co: Coordinates to sample at (B, Nc, 2).
+
+        Returns:
+            SampleOutput with a leading batch dimension.
+        """
+
+    @abstractmethod
+    def sample_rgb(
+        self, co: Float[Tensor, "B Nc 2"], **kwargs
+    ) -> Float[Tensor, "B Nc Np 3"]:
+        """Sample per-primitive RGB values in the internal square frame.
+
+        Coordinates are not passed through ``_co_transform``; ``forward``
+        applies that transform before sampling.
+
+        Args:
+            co: Coordinates in the internal square frame (B, Nc, 2).
+
+        Returns:
+            RGB values (B, Nc, Np, 3), ``Np`` the (masked) primitive total.
+        """
+
+    @abstractmethod
+    def sample_weights(
+        self, co: Float[Tensor, "B Nc 2"], **kwargs
+    ) -> Float[Tensor, "B Nc Np"]:
+        """Sample per-primitive weights in the internal square frame.
+
+        Coordinates are not passed through ``_co_transform``; ``forward``
+        applies that transform before sampling.
+
+        Args:
+            co: Coordinates in the internal square frame (B, Nc, 2).
+
+        Returns:
+            Weights (B, Nc, Np), ``Np`` the (masked) primitive total.
+        """
+
+    def _co_transform(self, co: Float[Tensor, "Nc 2"]) -> Float[Tensor, "Nc 2"]:
+        """Transform sample coordinates to the internal square coordinate frame."""
+        return co
+
+    @torch.no_grad()
+    def patch_mask(
+        self,
+        centers: Float[Tensor, "P 2"],
+        patch_sizes: Integer[Tensor, P],
+        H: Integer[Tensor, P],
+        W: Integer[Tensor, P],
+    ) -> Bool[Tensor, "P N"]:
+        """Compute mask for valid patches at given centers.
+
+        Args:
+            centers: Patch center coordinates (P, 2).
+            patch_sizes: Size of patches (P,).
+            H: Image heights (P,).
+            W: Image widths (P,).
+
+        Returns:
+            Bool tensor (P, N) indicating which primitives are valid for a given patch.
+        """
+        return self._raw_patch_mask(self._co_transform(centers), patch_sizes, H, W)
+
+    @abstractmethod
+    def _raw_patch_mask(
+        self,
+        centers: Float[Tensor, "P 2"],
+        patch_sizes: Integer[Tensor, P],
+        H: Integer[Tensor, P],
+        W: Integer[Tensor, P],
+    ) -> Bool[Tensor, "P N"]:
+        """Compute the patch mask in the internal coordinate frame."""
+
+    @abstractmethod
+    def filter(self, mask: RefinementMask) -> Primitive:
+        """Apply keep masks in-place and return self."""
+
+    @abstractmethod
+    def split(self, mask: RefinementMask) -> Primitive:
+        """Apply split masks in-place and return self."""
+
+    @abstractmethod
+    def param_groups(self) -> list[dict[str, Any]]:
+        """Build optimizer parameter groups with names."""
+
+    @abstractmethod
+    def scale(self, factor: float | Float[Tensor, ""]):
+        """Scale splat extents by ``factor``."""
+
+    @abstractmethod
+    def adjust_to_canvas(self, H: int, W: int) -> Primitive:
+        """Adjust splats to a target aspect ratio."""
+
+    @abstractmethod
+    def append(self, other: Primitive, weight: float = 0.0) -> Primitive:
+        """Append another primitive in-place and return self."""
+
+    @classmethod
+    @abstractmethod
+    def cat(cls, primitives: list[Primitive]) -> Primitive:
+        """Concatenate primitives into a new instance of ``cls``."""
+
+    @abstractmethod
+    def update_parameters(self, updates: dict[str, Any]):
+        """Replace parameters with new tensors."""
+
+    @abstractmethod
+    def add_split_rule(self, rule: SplitRule):
+        """Register a split rule."""
+
+    @abstractmethod
+    def add_filter_rule(self, rule: FilterRule):
+        """Register a filter rule."""
+
+    @abstractmethod
+    def add_sample_processor(self, processor: SampleProcessor):
+        """Append a sample processor applied to ``SampleOutput`` in ``forward``."""
+
+    @abstractmethod
+    def add_regularizer(self, name: str, reg: Regularizer, weight: float = 0.1):
+        """Attach a regularizer under ``name``."""
+
+    @abstractmethod
+    def compute_regularization(self) -> dict[str, Float[Tensor, ""]]:
+        """Evaluate all attached regularizers."""
+
+    @abstractmethod
+    def check_filter(self) -> RefinementMask | None:
+        """Evaluate filter rules and return a keep mask, or None."""
+
+    @abstractmethod
+    def check_split(self) -> RefinementMask | None:
+        """Evaluate split rules and return a split mask, or None."""
+
+    def copy(self) -> Primitive:
+        """Create a copy of this primitive.
+
+        Returns:
+            New Splat instance with same state.
+        """
+        return copy.deepcopy(self)
+
+    @nomask
+    def load(self, path: str | Path):
+        """Load a saved state_dict from ``path`` (non-strict)."""
+        self.load_state_dict(torch.load(path, weights_only=False), strict=False)
+
+    @nomask
+    def state_dict(self, *args, **kwargs) -> dict[str, Any]:
+        """Return state dict with class name, length and ParamDef metadata."""
+        state = super().state_dict(*args, **kwargs)
+        prefix = kwargs.get("prefix", args[1] if len(args) > 1 else "")
+        state[prefix + "_class"] = self.__class__.__name__.lower()
+        state[prefix + "_size"] = len(self)
+        state[prefix + "_param_defs"] = {
+            name: p.to_dict() for name, p in self._param_defs.items()
+        }
+        return state
+
+    def _load_from_state_dict(
+        self,
+        state_dict,
+        prefix,
+        local_metadata,
+        strict,
+        missing_keys,
+        unexpected_keys,
+        error_msgs,
+    ):
+        restored_pds: dict[str, dict] = {}
+        for meta in ("_class", "_size", "_param_defs"):
+            key = prefix + meta
+            data = state_dict.pop(key, None)
+            if meta == "_param_defs" and data is not None:
+                restored_pds = data
+        restored_pds = {
+            name: ParamDef.from_dict(d)
+            for name, d in restored_pds.items()
+            if name in self._param_defs
+        }
+
+        # Resize per-splat parameters and buffers whose first dimension
+        # differs from the checkpoint. Any other shape mismatch is treated
+        # as an error.
+        for name in self.__dict__.get("_per_splat_params", ()):
+            param = self._parameters.get(name)
+            if param is None:
+                param = self._buffers.get(name)
+            if param is None:
+                continue
+
+            key = prefix + name
+            if key not in state_dict:
+                continue
+
+            ckpt = state_dict[key]
+
+            # Shapes already match.
+            if param.shape == ckpt.shape:
+                continue
+
+            # Rank must match.
+            if param.ndim != ckpt.ndim:
+                error_msgs.append(
+                    f"size mismatch for {key}: copying a param with shape "
+                    f"{tuple(ckpt.shape)} from checkpoint, "
+                    f"the shape in current model is {tuple(param.shape)}."
+                )
+                continue
+
+            # Only the first dimension may differ.
+            if param.shape[1:] != ckpt.shape[1:]:
+                error_msgs.append(
+                    f"size mismatch for {key}: copying a param with shape "
+                    f"{tuple(ckpt.shape)} from checkpoint, "
+                    f"the shape in current model is {tuple(param.shape)}."
+                )
+                continue
+
+            # Replace the parameter or buffer with one of the correct size.
+            if name in self._parameters:
+                self._parameters[name] = nn.Parameter(
+                    torch.empty_like(ckpt),
+                    requires_grad=param.requires_grad,
+                )
+            else:
+                self._buffers[name] = torch.empty_like(ckpt)
+
+        super()._load_from_state_dict(
+            state_dict,
+            prefix,
+            local_metadata,
+            strict,
+            missing_keys,
+            unexpected_keys,
+            error_msgs,
+        )
+
+        if "_per_splat_params" in self.__dict__:
+            self.size = len(self)
+        if restored_pds:
+            self.update_paramdefs(restored_pds)
+
+
+class Splat(Primitive):
+    """Base class for trainable geometric primitives with flat per-splat parameters.
 
     A primitive is an ``nn.Module`` holding per-splat parameters (one row per
     splat instance, all sharing their first dimension) plus global (stable)
@@ -226,7 +587,7 @@ class Primitive(nn.Module):
         Concrete subclasses declare ``default_params`` (name -> ParamDef)
         and optionally ``default_initializer``/``default_splitter``; the
         base ``__init__`` registers and initializes each parameter.
-        ``Primitive.cat`` and ``append`` combine primitives.
+        ``Splat.cat`` and ``append`` combine primitives.
 
     Notes:
         - Derived per-splat attributes are declared with
@@ -248,7 +609,7 @@ class Primitive(nn.Module):
         filter_rules: list[FilterRule] | None = None,
         split_rules: list[SplitRule] | None = None,
         sample_processors: list[SampleProcessor] | None = None,
-        regularizers: dict[str, Tuple[Regularizer, float]] | None = None,
+        regularizers: dict[str, tuple[Regularizer, float]] | None = None,
     ):
         """
         Args:
@@ -274,13 +635,7 @@ class Primitive(nn.Module):
         self._mask_stack = MaskStack()
         self._property_cache: dict[str, Any] = {}
         self._cache_active: bool = False
-        self._split_rules = []
-        self._filter_rules = []
         self._lr_modifiers = {}
-        self._param_defs: dict[str, ParamDef] = {}
-        self._sample_processors = []
-        self._regularizers = {}
-        self.register_buffer("_aspect_ratio", torch.tensor(1.0))
         if filter_rules is not None:
             for f in filter_rules:
                 self.add_filter_rule(f)
@@ -340,24 +695,6 @@ class Primitive(nn.Module):
             if p_def.scalable:
                 self._scalable_params.add(name)
         self._param_defs = params
-
-    @property
-    def device(self) -> torch.device:
-        """Device of the first registered parameter or buffer."""
-        for p in self.parameters():
-            return p.device
-        for b in self.buffers():
-            return b.device
-        raise RuntimeError("Module has no parameters or buffers")
-
-    @property
-    def dtype(self) -> torch.dtype:
-        """dtype of the first registered parameter or buffer."""
-        for p in self.parameters():
-            return p.dtype
-        for b in self.buffers():
-            return b.dtype
-        raise RuntimeError("Module has no parameters or buffers")
 
     @contextmanager
     def masked(
@@ -457,6 +794,103 @@ class Primitive(nn.Module):
         """Manually clear the property cache."""
         self._property_cache.clear()
 
+    def add_split_rule(self, rule: SplitRule):
+        """Register a split rule with this primitive.
+
+        Args:
+            rule: Split rule to apply on ``check_split``.
+        """
+        self._split_rules.append(rule)
+        rule.register(self)
+
+    def add_filter_rule(self, rule: FilterRule):
+        """Register a filter rule with this primitive.
+
+        Args:
+            rule: Filter rule to apply on ``check_filter``.
+        """
+        self._filter_rules.append(rule)
+        rule.register(self)
+
+    def add_sample_processor(self, processor: SampleProcessor):
+        """Append a sample processor applied to the ``SampleOutput`` in ``forward``."""
+        self._sample_processors.append(processor)
+
+    def add_regularizer(self, name: str, reg: Regularizer, weight: float = 0.1):
+        """Attach a regularizer to this primitive.
+
+        Args:
+            name: Regularizer key (used as key in ``compute_regularization``).
+            reg: Regularizer evaluated over this primitive.
+            weight: Loss weight multiplied onto the regularizer term.
+        """
+        self._regularizers[name] = (reg, weight)
+
+    def compute_regularization(self) -> dict[str, Float[Tensor, ""]]:
+        """Evaluate all attached regularizers.
+
+        Returns:
+            out: Scalar term per regularizer name, already weighted.
+        """
+        regs = {}
+        for name, (regularizer, weight) in self._regularizers.items():
+            regs[name] = weight * regularizer(self)
+        return regs
+
+    @nomask
+    @unbatched_method
+    @torch.no_grad()
+    def check_filter(self) -> RefinementMask | None:
+        """Run all filter rules and combine their keep masks.
+
+        Mask-independent: rules always evaluate on the full, unmasked
+        parameter set, so the returned mask is sized to the full primitive
+        and can be applied to ``filter`` and ``OptimizerWrapper.filter``.
+
+        Returns:
+            out: Combined keep mask as a ``LeafMask``. None if nothing to cull.
+        """
+        if len(self._filter_rules) == 0:
+            return None
+        combined_filter = torch.ones(len(self), dtype=torch.bool, device=self.device)
+        for rule in self._filter_rules:
+            mask = rule(self)
+            if mask is not None:
+                combined_filter &= mask
+        if (~combined_filter).any():
+            _logger.info(
+                f"Combined filter: {(~combined_filter).sum().item()} marked for filtering."
+            )
+            return LeafMask(combined_filter)
+        return None
+
+    @nomask
+    @unbatched_method
+    @torch.no_grad()
+    def check_split(self) -> RefinementMask | None:
+        """Run all split rules and combine their split masks.
+
+        Mask-independent, like ``check_filter``: the returned mask is sized
+        to the full primitive so it can be applied to ``split`` and
+        ``OptimizerWrapper.split``.
+
+        Returns:
+            out: Combined split mask as a ``LeafMask``. None if nothing to split.
+        """
+        if len(self._split_rules) == 0:
+            return None
+        combined_split = torch.zeros(len(self), dtype=torch.bool, device=self.device)
+        for rule in self._split_rules:
+            split = rule(self)
+            if split is not None:
+                combined_split |= split
+        if combined_split.any():
+            _logger.info(
+                f"Combined split: {combined_split.sum().item()} marked for splitting."
+            )
+            return LeafMask(combined_split)
+        return None
+
     @torch.no_grad()
     def scale(self, factor: float | Float[Tensor, ""]):
         """Scale all scalable parameters by sqrt(factor).
@@ -501,6 +935,7 @@ class Primitive(nn.Module):
         return self
 
     def _co_transform(self, co: Float[Tensor, "Nc 2"]) -> Float[Tensor, "Nc 2"]:
+        """Map coordinates to the square coordinate frame using ``_aspect_ratio``."""
         ar = self._aspect_ratio.item()
         if ar == 1.0:
             return co
@@ -650,7 +1085,7 @@ class Primitive(nn.Module):
         if isinstance(value, Tensor) and value.ndim > 0 and value.shape[0] == 1:
             return value[0]
         if isinstance(value, (tuple, list)):
-            return type(value)(Primitive._strip_sampling_axis(x) for x in value)
+            return type(value)(Splat._strip_sampling_axis(x) for x in value)
         return value
 
     def unbatched_attr(self, name: str) -> Any:
@@ -675,14 +1110,6 @@ class Primitive(nn.Module):
         if name in self._dict_get("_per_splat_params", ()):
             return self._per_splat_param(name)
         return super().__getattr__(name)
-
-    def copy(self) -> Primitive:
-        """Create a copy of this primitive.
-
-        Returns:
-            New Primitive instance with same state.
-        """
-        return copy.deepcopy(self)
 
     def add_parameter(
         self,
@@ -741,14 +1168,14 @@ class Primitive(nn.Module):
         for name, tensor in updates.items():
             if name not in self._per_splat_params and name not in self._stable_params:
                 raise KeyError(f"Unknown parameter: {name}")
-            if name in self._per_splat_params:
-                param = nn.Parameter(tensor)
-                # self.register_parameter(name, param)
-                self.__setattr__(name, param)
+            if name in self._parameters:
+                self.__setattr__(name, nn.Parameter(tensor))
             else:
-                self.__setattr__(name, param)  # self.register_buffer(name, tensor)
+                self.__setattr__(name, tensor)
 
         self._validate_per_splat_sizes()
+        if self._per_splat_params:
+            self.size = self._raw_param(next(iter(self._per_splat_params))).shape[0]
 
     @nomask
     @torch.no_grad()
@@ -765,17 +1192,6 @@ class Primitive(nn.Module):
             if raw is None:
                 raw = self._buffers.get(name)
             raw.copy_(value)
-
-    @nomask
-    def state_dict(self, *args, **kwargs) -> dict[str, Any]:
-        """Return state dict with class name for serialization."""
-        state = super().state_dict(*args, **kwargs)
-        state["_class"] = self.__class__.__name__.lower()
-        state["_size"] = len(self)
-        state["_param_defs"] = {
-            name: p.to_dict() for name, p in self._param_defs.items()
-        }
-        return state
 
     def __len__(self) -> int:
         """Number of primitives in this object.
@@ -806,7 +1222,7 @@ class Primitive(nn.Module):
                 f"All per-splat parameters must have the same size in dim 0."
             )
 
-    def __getitem__(self, key: Bool[Tensor, N]) -> Primitive:
+    def __getitem__(self, key: Bool[Tensor, N]) -> Splat:
         """Index retrieval returning new object.
 
         Creates a new primitive containing only elements matching key.
@@ -827,35 +1243,16 @@ class Primitive(nn.Module):
         old_state = self.state_dict()
         new_state = {}
 
-        for name, param in old_state.items():
+        for name, value in old_state.items():
             if name in self._per_splat_params:
-                new_state[name] = param[key].clone()
+                new_state[name] = value[key].clone()
+            elif isinstance(value, Tensor):
+                new_state[name] = value.clone()
             else:
-                new_state[name] = param.clone()
+                new_state[name] = copy.deepcopy(value)
 
         new.load_state_dict(new_state)
         return new
-
-    @torch.no_grad()
-    def patch_mask(
-        self,
-        centers: Float[Tensor, "P 2"],
-        patch_sizes: Integer[Tensor, P],
-        H: Integer[Tensor, P],
-        W: Integer[Tensor, P],
-    ) -> Bool[Tensor, "P N"]:
-        """Compute mask for valid patches at given centers.
-
-        Args:
-            centers: Patch center coordinates (P, 2).
-            patch_sizes: Size of patches (P,).
-            H: Image heights (P,).
-            W: Image widths (P,).
-
-        Returns:
-            Bool tensor (P, N) indicating which primitives are valid for a given patch.
-        """
-        return self._raw_patch_mask(self._co_transform(centers), patch_sizes, H, W)
 
     @torch.no_grad()
     def _raw_patch_mask(
@@ -869,23 +1266,26 @@ class Primitive(nn.Module):
 
     @nomask
     @torch.no_grad()
-    def filter(self, idx: Bool[Tensor, N]) -> Primitive:
+    def filter(self, mask: RefinementMask) -> Splat:
         """In-place index selection of per-splat elements.
 
-        Filters primitive parameters to keep only elements matching ``idx``.
+        Filters primitive parameters to keep only elements matching ``mask``.
         Modifies the primitive in-place.
 
         Args:
-            idx: Boolean mask or integer indices to select. Must be sized
-                against the full, unmasked parameter set — never an active
-                mask context. Refinement rules provide such masks via
-                ``check_filter`` (which is likewise mask-independent) so the
-                same mask can also be applied to the optimizer state.
+            mask: Leaf refinement mask sized against the full, unmasked
+                parameter set — never an active mask context. A raw bool
+                tensor is accepted. ``check_filter`` provides such masks so
+                the same mask can also be applied to the optimizer state.
 
         Notes:
             - Only applies to per-splat parameters (shape[0] == len(self)).
             - Used by refinement rules to cull primitives.
         """
+        mask = RefinementMask.coerce(mask)
+        if mask is None:
+            return self
+        idx = mask.as_leaf()
         updates = dict()
         for name, param in self.per_splat_parameters():
             updates[name] = param[idx]
@@ -894,8 +1294,12 @@ class Primitive(nn.Module):
 
     @nomask
     @torch.no_grad()
-    def split(self, idx: Bool[Tensor, N]) -> Primitive:
-        """Split instances at given indices"""
+    def split(self, mask: RefinementMask) -> Splat:
+        """Split instances at given indices."""
+        mask = RefinementMask.coerce(mask)
+        if mask is None:
+            return self
+        idx = mask.as_leaf()
         updates = self._splitter(self, idx, dict(self.per_splat_parameters()))
         self.update_parameters(updates)
         return self
@@ -994,10 +1398,11 @@ class Primitive(nn.Module):
 
     @nomask
     @torch.no_grad()
-    def append(self, other: Primitive, weight: float = 0.0) -> Primitive:
+    def append(self, other: Splat, weight: float = 0.0) -> Splat:
         """Concatenate another primitive in-place.
 
-        Appends per-splat parameters from other to self.
+        Appends per-splat parameters from other to self and blends stable
+        parameters by ``weight``.
 
         Args:
             other: Primitive to concatenate.
@@ -1007,17 +1412,19 @@ class Primitive(nn.Module):
             - Only concatenates per-splat parameters (shape[0] == len(self)).
             - Modifies self in-place.
         """
-        np2 = dict(other.per_splat_parameters())
+        updates = {}
+        other_per = dict(other.per_splat_parameters())
         for name, param in self.per_splat_parameters():
-            self.__setattr__(name, torch.cat([param, np2[name]], dim=0))
-        np2 = dict(other.stable_parameters())
+            updates[name] = torch.cat([param, other_per[name]], dim=0)
+        other_stable = dict(other.stable_parameters())
         for name, param in self.stable_parameters():
-            self.__setattr__(name, weight * np2[name] + (1 - weight) * param)
+            updates[name] = weight * other_stable[name] + (1 - weight) * param
+        self.update_parameters(updates)
         return self
 
     @classmethod
-    def cat(cls, primitives: list[Primitive]) -> Primitive:
-        """Concatenate primitives into a new instance of ``cls``.
+    def cat(cls, primitives: list[Splat]) -> Splat:
+        """Concatenate primitives into a new instance using the first as template.
 
         Args:
             primitives: Primitives to append in order.
@@ -1025,8 +1432,10 @@ class Primitive(nn.Module):
         Returns:
             out: New primitive with all per-splat parameters concatenated.
         """
-        prim = cls()
-        for p in primitives:
+        if not primitives:
+            return cls()
+        prim = primitives[0].copy()
+        for p in primitives[1:]:
             prim.append(p)
         return prim
 
@@ -1050,6 +1459,8 @@ class Primitive(nn.Module):
                         "params": param,
                         "lr_modifier": self._lr_modifiers.get(name, 1.0),
                         "name": name,
+                        "path": (name,),
+                        "per_splat": name in self._per_splat_params,
                     }
                 )
         return groups
@@ -1134,182 +1545,3 @@ class Primitive(nn.Module):
             if param.grad is not None
         }
         return grads.items()
-
-    def add_split_rule(self, rule: SplitRule):
-        """Register a split rule with this primitive.
-
-        Args:
-            rule: Split rule to apply on ``check_split``.
-        """
-        self._split_rules.append(rule)
-        rule.register(self)
-
-    def add_filter_rule(self, rule: FilterRule):
-        """Register a filter rule with this primitive.
-
-        Args:
-            rule: Filter rule to apply on ``check_filter``.
-        """
-        self._filter_rules.append(rule)
-        rule.register(self)
-
-    def add_sample_processor(self, processor: SampleProcessor):
-        """Append a sample processor applied to the ``SampleOutput`` in ``forward``."""
-        self._sample_processors.append(processor)
-
-    def add_regularizer(self, name: str, reg: Regularizer, weight: float = 0.1):
-        """Attach a regularizer to this primitive.
-
-        Args:
-            name: Regularizer key (used as key in ``compute_regularization``).
-            reg: Regularizer evaluated over this primitive.
-            weight: Loss weight multiplied onto the regularizer term.
-        """
-        self._regularizers[name] = (reg, weight)
-
-    def compute_regularization(self) -> dict[str, Float[Tensor, ""]]:
-        """Evaluate all attached regularizers.
-
-        Returns:
-            out: Scalar term per regularizer name, already weighted.
-        """
-        regs = {}
-        for name, (regularizer, weight) in self._regularizers.items():
-            regs[name] = weight * regularizer(self)
-        return regs
-
-    @nomask
-    @unbatched_method
-    @torch.no_grad()
-    def check_filter(self) -> Bool[Tensor, N] | None:
-        """Run all filter rules and combine their keep masks.
-
-        Mask-independent: rules always evaluate on the full, unmasked
-        parameter set, so the returned mask is sized to the full primitive
-        and can be applied to ``filter`` and ``OptimizerWrapper.filter``.
-
-        Returns:
-            out: Combined keep mask (N,). True = KEEP. None if nothing to cull.
-        """
-        if len(self._filter_rules) == 0:
-            return None
-        combined_filter = torch.ones(len(self), dtype=torch.bool, device=self.device)
-        for rule in self._filter_rules:
-            mask = rule(self)
-            if mask is not None:
-                combined_filter &= mask
-        if (~combined_filter).any():
-            _logger.info(
-                f"Combined filter: {(~combined_filter).sum().item()} marked for filtering."
-            )
-            return combined_filter
-        return None
-
-    @nomask
-    @unbatched_method
-    @torch.no_grad()
-    def check_split(self) -> Bool[Tensor, N] | None:
-        """Run all split rules and combine their split masks.
-
-        Mask-independent, like ``check_filter``: the returned mask is sized
-        to the full primitive so it can be applied to ``split`` and
-        ``OptimizerWrapper.split``.
-
-        Returns:
-            out: Combined split mask (N,). True = SPLIT. None if nothing to
-            split.
-        """
-        if len(self._split_rules) == 0:
-            return None
-        combined_split = torch.zeros(len(self), dtype=torch.bool, device=self.device)
-        for rule in self._split_rules:
-            split = rule(self)
-            if split is not None:
-                combined_split |= split
-        if combined_split.any():
-            _logger.info(
-                f"Combined split: {combined_split.sum().item()} marked for splitting."
-            )
-            return combined_split
-        return None
-
-    @nomask
-    def load(self, path: str | Path):
-        """Load a saved state_dict from ``path`` (non-strict)."""
-        self.load_state_dict(torch.load(path, weights_only=False), strict=False)
-
-    def _load_from_state_dict(
-        self,
-        state_dict,
-        prefix,
-        local_metadata,
-        strict,
-        missing_keys,
-        unexpected_keys,
-        error_msgs,
-    ):
-        restored_pds: dict[str, dict] = {}
-        for meta in ("_class", "_size", "_param_defs"):
-            key = prefix + meta
-            data = state_dict.pop(key, None)
-            if meta == "_param_defs" and data is not None:
-                restored_pds = data
-        restored_pds = {
-            name: ParamDef.from_dict(d)
-            for name, d in restored_pds.items()
-            if name in self._param_defs
-        }
-
-        # Resize parameters whose first dimension (number of primitives)
-        # differs from the checkpoint. Any other shape mismatch is treated
-        # as an error.
-        for name, param in self._parameters.items():
-            if param is None:
-                continue
-
-            key = prefix + name
-            if key not in state_dict:
-                continue
-
-            ckpt = state_dict[key]
-
-            # Shapes already match.
-            if param.shape == ckpt.shape:
-                continue
-
-            # Rank must match.
-            if param.ndim != ckpt.ndim:
-                error_msgs.append(
-                    f"size mismatch for {key}: copying a param with shape "
-                    f"{tuple(ckpt.shape)} from checkpoint, "
-                    f"the shape in current model is {tuple(param.shape)}."
-                )
-                continue
-
-            # Only the first dimension may differ.
-            if param.shape[1:] != ckpt.shape[1:]:
-                error_msgs.append(
-                    f"size mismatch for {key}: copying a param with shape "
-                    f"{tuple(ckpt.shape)} from checkpoint, "
-                    f"the shape in current model is {tuple(param.shape)}."
-                )
-                continue
-
-            # Replace the parameter with one of the correct size.
-            self._parameters[name] = nn.Parameter(
-                torch.empty_like(ckpt),
-                requires_grad=param.requires_grad,
-            )
-
-        super()._load_from_state_dict(
-            state_dict,
-            prefix,
-            local_metadata,
-            strict,
-            missing_keys,
-            unexpected_keys,
-            error_msgs,
-        )
-
-        if restored_pds:
-            self.update_paramdefs(restored_pds)

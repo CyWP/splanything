@@ -8,7 +8,7 @@ import torch
 from jaxtyping import Bool, Float
 from torch import Tensor
 
-from ....primitives.base import Primitive
+from ....primitives.base import Splat
 from ....utils.img import ImageTensor
 from ..base import CriterionProcessor, FilterRule, sample_single_map, validate_single_map
 
@@ -99,11 +99,11 @@ class PrimitiveCeiling(FilterRule):
         self.descending = descending
         self.coords_attr = coords_attr
 
-    def can_apply(self, primitive: Primitive, **kwargs) -> bool:
+    def can_apply(self, primitive: Splat, **kwargs) -> bool:
         """Only fire when the primitive actually exceeds the ceiling."""
         return len(primitive) > self.max_length
 
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, N]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, N]:
         """Compute per-primitive score used to rank cull candidates.
 
         Returns a tensor of length ``N`` with one score per primitive.
@@ -112,7 +112,7 @@ class PrimitiveCeiling(FilterRule):
         ``k`` highest scores).
 
         Args:
-            primitive: Primitive being evaluated.
+            primitive: Splat being evaluated.
 
         Returns:
             Per-primitive scores (N,).

@@ -10,12 +10,9 @@ actual primitive params never move.
 
 Two failure modes are exercised:
 
-  1. Group-name mismatch between ``MultiPrimitive.param_groups`` (whose
-     names look like ``radial$$centroids``) and ``MultiPrimitive.check_filter``
-     (whose mask dict is keyed by the bare sub-primitive name ``radial``).
-     Previously the optimizer's name-vs-key check used an exact match, so
-     no group was matched and every group kept its orphan OLD tensor.
-     Fixed by prefix matching via ``OptimizerWrapper._resolve_subparam_key``.
+  1. Structural-path match between ``MultiPrimitive.param_groups`` (whose
+     paths look like ``("radial", "centroids")``) and ``MultiPrimitive.check_filter``
+     (whose ``BranchMask`` is keyed by the bare sub-primitive name ``radial``).
 
   2. ``OptimizerWrapper.filter`` and ``OptimizerWrapper.split`` replace
      ``self._optimizer.state`` with a plain ``dict``, clobbering PyTorch's
@@ -211,11 +208,9 @@ def test_multiprimitive_filter_also_collapses_groups(device):
     """After filtering a sub-primitive of a ``MultiPrimitive``, every
     post-filter per-splat parameter must be tracked by the optimizer.
 
-    Before the fix, ``OptimizerWrapper.filter`` used exact-name matching
-    between group names (``radial$$centroids``) and ``keep_mask`` keys
-    (``radial``), so no group was matched and the optimizer kept
-    references to the OLD pre-filter tensors. Subsequent ``opt.step()``
-    would update orphans that no primitive owned.
+    ``OptimizerWrapper.filter`` resolves the ``BranchMask`` through the
+    group's structural ``path`` so every surviving child parameter is
+    tracked by the optimizer.
     """
     multi = MultiPrimitive(
         {

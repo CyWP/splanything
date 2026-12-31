@@ -9,7 +9,7 @@ from typing import Any
 from jaxtyping import Bool, Float
 from torch import Tensor
 
-from ...primitives import Primitive
+from ...primitives import Splat
 from ...utils.img import ImageTensor
 
 
@@ -52,7 +52,7 @@ class CriterionProcessor(ABC):
     @abstractmethod
     def apply(
         self,
-        primitive: Primitive,
+        primitive: Splat,
         rule: RefinementRule,
         criterion: Float[Tensor, "N ..."],
         **kwargs,
@@ -60,7 +60,7 @@ class CriterionProcessor(ABC):
         """Modify the criterion.
 
         Args:
-            primitive: Primitive being evaluated.
+            primitive: Splat being evaluated.
             rule: The refinement rule this processor belongs to.
             criterion: Per-primitive criterion (N, ...).
 
@@ -70,7 +70,7 @@ class CriterionProcessor(ABC):
 
     def __call__(
         self,
-        primitive: Primitive,
+        primitive: Splat,
         rule: RefinementRule,
         criterion: Float[Tensor, "N ..."],
         **kwargs,
@@ -119,35 +119,35 @@ class RefinementRule(ABC):
         self.processors: list[CriterionProcessor] = (
             [] if processors is None else list(processors)
         )
-        self._calls: weakref.WeakKeyDictionary[Primitive, int] = (
+        self._calls: weakref.WeakKeyDictionary[Splat, int] = (
             weakref.WeakKeyDictionary()
         )
-        self._ticks: weakref.WeakKeyDictionary[Primitive, int] = (
+        self._ticks: weakref.WeakKeyDictionary[Splat, int] = (
             weakref.WeakKeyDictionary()
         )
 
-    def register(self, primitive: Primitive) -> None:
+    def register(self, primitive: Splat) -> None:
         """Register a primitive, initialising per-primitive counters.
 
         Idempotent: re-registering an already-known primitive is a no-op.
 
         Args:
-            primitive: Primitive to register.
+            primitive: Splat to register.
         """
         if primitive not in self._calls:
             self._calls[primitive] = 0
             self._ticks[primitive] = 0
 
-    def unregister(self, primitive: Primitive) -> None:
+    def unregister(self, primitive: Splat) -> None:
         """Remove a primitive's per-primitive state.
 
         Args:
-            primitive: Primitive to unregister.
+            primitive: Splat to unregister.
         """
         self._calls.pop(primitive, None)
         self._ticks.pop(primitive, None)
 
-    def calls(self, primitive: Primitive) -> int:
+    def calls(self, primitive: Splat) -> int:
         """Number of times ``apply`` has executed on this primitive.
 
         Args:
@@ -166,11 +166,11 @@ class RefinementRule(ABC):
         """
         self.processors.append(processor)
 
-    def can_apply(self, primitive: Primitive, **kwargs) -> bool:
+    def can_apply(self, primitive: Splat, **kwargs) -> bool:
         """Hook for additional gating logic.
 
         Args:
-            primitive: Primitive being considered.
+            primitive: Splat being considered.
 
         Returns:
             True if the rule may execute on this primitive.
@@ -178,11 +178,11 @@ class RefinementRule(ABC):
         return True
 
     @abstractmethod
-    def criterion(self, primitive: Primitive, **kwargs) -> Float[Tensor, "N ..."]:
+    def criterion(self, primitive: Splat, **kwargs) -> Float[Tensor, "N ..."]:
         """Generate the criterion by which application is judged."""
 
     def processed_criterion(
-        self, primitive: Primitive, **kwargs
+        self, primitive: Splat, **kwargs
     ) -> Float[Tensor, "N ..."]:
         """Generate the criterion by which application is judged, with processors applied."""
         crit = self.criterion(primitive, **kwargs)
@@ -194,18 +194,18 @@ class RefinementRule(ABC):
     def judge(self, criterion: Float[Tensor, "N ..."], **kwargs) -> Any:
         """Process the criterion into the output for rule application."""
 
-    def apply(self, primitive: Primitive, **kwargs) -> Any:
+    def apply(self, primitive: Splat, **kwargs) -> Any:
         """Execute the rule: criterion -> processors -> judge.
 
         Args:
-            primitive: Primitive to refine.
+            primitive: Splat to refine.
 
         Returns:
             Whatever ``judge`` returns.
         """
         return self.judge(self.processed_criterion(primitive, **kwargs))
 
-    def __call__(self, primitive: Primitive, **kwargs) -> Any | None:
+    def __call__(self, primitive: Splat, **kwargs) -> Any | None:
         """Invoke the rule, gating on interval and ``can_apply``.
 
         Per-primitive ticks increment on every invocation. The rule
@@ -214,7 +214,7 @@ class RefinementRule(ABC):
         after ``apply`` runs.
 
         Args:
-            primitive: Primitive to evaluate.
+            primitive: Splat to evaluate.
 
         Returns:
             Result of ``apply(primitive)`` on fire, else ``None``.

@@ -11,7 +11,7 @@ from ..sample_output import SampleOutput
 from .base import SampleProcessor
 
 if TYPE_CHECKING:
-    from ...primitives.base import Primitive
+    from ...primitives.base import Splat
 
 
 class MultiSampleProcessor(SampleProcessor):
@@ -43,13 +43,13 @@ class MultiSampleProcessor(SampleProcessor):
     def process(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
     ) -> SampleOutput:
         """Blend processor outputs by their weights.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
 
         Returns:
             Transformed SampleOutput blended across processors.

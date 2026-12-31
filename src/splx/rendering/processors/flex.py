@@ -9,13 +9,13 @@ from ..sample_output import SampleOutput
 from .base import SampleProcessor
 
 if TYPE_CHECKING:
-    from ...primitives.base import Primitive
+    from ...primitives.base import Splat
 
 
 class FlexibleSampleProcessor(SampleProcessor):
     """Sample processor wrapping a plain (sample, primitive) callable."""
 
-    def __init__(self, proc_func: Callable[[SampleOutput, Primitive], SampleOutput]):
+    def __init__(self, proc_func: Callable[[SampleOutput, Splat], SampleOutput]):
         """Initialize the processor.
 
         Args:
@@ -26,13 +26,13 @@ class FlexibleSampleProcessor(SampleProcessor):
     def process(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
     ) -> SampleOutput:
         """Apply the wrapped callable.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
 
         Returns:
             Transformed SampleOutput.

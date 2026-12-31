@@ -13,7 +13,7 @@ from ..sample_output import SampleOutput
 from .base import SampleProcessor, centroid_diffs
 
 if TYPE_CHECKING:
-    from ...primitives.base import Primitive
+    from ...primitives.base import Splat
 
 
 class DistanceSampleProcessor(SampleProcessor):
@@ -27,7 +27,7 @@ class DistanceSampleProcessor(SampleProcessor):
     def __init__(
         self,
         processor: SampleProcessor,
-        proc_fn: Callable[[SampleOutput, Primitive, Float[Tensor, "B Nc Np"]], SampleOutput] | None = None,
+        proc_fn: Callable[[SampleOutput, Splat, Float[Tensor, "B Nc Np"]], SampleOutput] | None = None,
         ref_coords: Float[Tensor, "Nc 2"] | None = None,
     ):
         """Initialize the processor.
@@ -47,13 +47,13 @@ class DistanceSampleProcessor(SampleProcessor):
     def process(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
     ) -> SampleOutput:
         """Apply the upstream processor, then modulate weights by distances.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
 
         Returns:
             Transformed SampleOutput.
@@ -66,14 +66,14 @@ class DistanceSampleProcessor(SampleProcessor):
     def process_distances(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
         distances: Float[Tensor, "B Nc Np"],
     ) -> SampleOutput:
         """Modulate weights with precomputed squared distances.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
             distances: Squared centroid-to-coordinate distances (B, Nc, Np).
 
         Returns:

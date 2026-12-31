@@ -183,5 +183,5 @@ def test_check_filter_mask_is_full_length_under_outer_mask(device):
         # The combined mask is sized to the full primitive length (8),
         # NOT the masked length (4).
         assert keep is not None
-        assert keep.shape[0] == 8
+        assert keep.as_leaf().shape[0] == 8
     assert len(p) == 8

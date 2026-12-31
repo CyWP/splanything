@@ -198,23 +198,26 @@ class MaskStack:
             if mask.shape[0] != B:
                 raise ValueError("Batch size mismatch within nested mask context.")
             M = mask.shape[1]
+            inner_rows = mask
             if M == N_raw:
                 inner_2d = mask
             else:
-                inner_2d, inner_rows = None, mask[0]
+                inner_2d = None
         else:
             M = mask.shape[0]
+            inner_rows = mask.unsqueeze(0).expand(B, -1)  # (W,) -> (B, W)
             if M == N_raw:
-                inner_2d = mask.unsqueeze(0).expand(B, -1)  # (N_raw,) -> (B, N_raw)
+                inner_2d = inner_rows  # (B, N_raw)
             else:
-                inner_2d, inner_rows = None, mask
+                inner_2d = None
         if inner_2d is None:
-            if M != W or B != 1:
+            if M != W:
                 raise ValueError(
                     "Mask incompatible within current nested mask context."
                 )
-            inner_2d = torch.zeros((1, N_raw), dtype=torch.bool, device=mask.device)
-            inner_2d[0, old.indices[0][old.valid[0]]] = inner_rows
+            inner_2d = torch.zeros((B, N_raw), dtype=torch.bool, device=mask.device)
+            rows = torch.arange(B, device=mask.device).unsqueeze(1).expand_as(old.indices)
+            inner_2d[rows[old.valid], old.indices[old.valid]] = inner_rows[old.valid]
         composed = old.mask & inner_2d  # (B, N_raw) -> (B, N_raw)
         idx, val = self._pack(composed, width=W)
         return MaskFrame(

@@ -8,7 +8,7 @@ import torch
 from jaxtyping import Bool, Float, Integer
 from torch import Tensor
 
-from .base import ParamDef, Primitive, primitive_property
+from .base import ParamDef, Splat, primitive_property
 from .initializers.base import (
     InitCtx,
     Initializer,
@@ -36,7 +36,7 @@ class PolygonInitializer(Initializer):
     def alphas(self, ctx: InitCtx): return rand_alphas(ctx, "alphas")
 
 
-class PolygonPrimitive(Primitive):
+class PolygonPrimitive(Splat):
     """Regular polygon primitive: Gaussian falloff on the nearest-axis projection.
 
     Each instance derives ``n_sides`` unit axes from ``thetas`` by rotating a
@@ -58,7 +58,7 @@ class PolygonPrimitive(Primitive):
 
     Construction:
         PolygonPrimitive(size, n_sides=6, **kwargs): ``n_sides`` sets the polygon
-        order (>= 3); other kwargs are forwarded to ``Primitive.__init__``.
+        order (>= 3); other kwargs are forwarded to ``Splat.__init__``.
 
     Notes:
         - ``sigma`` is shared by all axes (regular, equiangular polygons).
@@ -81,7 +81,7 @@ class PolygonPrimitive(Primitive):
         Args:
             size: Number of primitives.
             n_sides: Number of sides (and axes); must be >= 3.
-            **kwargs: Forwarded to ``Primitive.__init__``.
+            **kwargs: Forwarded to ``Splat.__init__``.
 
         Raises:
             ValueError: If ``n_sides`` < 3.

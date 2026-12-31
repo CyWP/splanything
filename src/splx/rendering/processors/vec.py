@@ -13,7 +13,7 @@ from ..sample_output import SampleOutput
 from .base import SampleProcessor, centroid_diffs
 
 if TYPE_CHECKING:
-    from ...primitives.base import Primitive
+    from ...primitives.base import Splat
 
 
 class VecSampleProcessor(SampleProcessor):
@@ -28,7 +28,7 @@ class VecSampleProcessor(SampleProcessor):
     def __init__(
         self,
         processor: SampleProcessor,
-        proc_fn: Callable[[SampleOutput, Primitive, Float[Tensor, "B Nc Np"], Float[Tensor, "B Nc Np"]], SampleOutput] | None = None,
+        proc_fn: Callable[[SampleOutput, Splat, Float[Tensor, "B Nc Np"], Float[Tensor, "B Nc Np"]], SampleOutput] | None = None,
         ref_coords: Float[Tensor, "Nc 2"] | None = None,
     ):
         """Initialize the processor.
@@ -48,13 +48,13 @@ class VecSampleProcessor(SampleProcessor):
     def process(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
     ) -> SampleOutput:
         """Apply the upstream processor, then modulate weights by axis distances.
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
 
         Returns:
             Transformed SampleOutput.
@@ -67,7 +67,7 @@ class VecSampleProcessor(SampleProcessor):
     def process_vec(
         self,
         sample: SampleOutput,
-        primitive: Primitive,
+        primitive: Splat,
         dx: Float[Tensor, "B Nc Np"],
         dy: Float[Tensor, "B Nc Np"],
     ) -> SampleOutput:
@@ -75,7 +75,7 @@ class VecSampleProcessor(SampleProcessor):
 
         Args:
             sample: SampleOutput to transform.
-            primitive: Primitive the sample was generated from.
+            primitive: Splat the sample was generated from.
             dx: Per-primitive x-distance components.
             dy: Per-primitive y-distance components.
 

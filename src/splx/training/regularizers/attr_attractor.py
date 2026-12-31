@@ -7,7 +7,7 @@ import torch
 from jaxtyping import Float
 from torch import Tensor
 
-from ...primitives.base import Primitive
+from ...primitives.base import Splat
 from ...utils.img import ImageTensor
 from .base import Regularizer
 
@@ -124,11 +124,11 @@ class AttributeAttractor(Regularizer):
         """
         return torch.exp(-d)
 
-    def compute(self, primitive: Primitive) -> Float[Tensor, " N"]:
+    def compute(self, primitive: Splat) -> Float[Tensor, " N"]:
         """Compute the attractor-based regularization.
 
         Args:
-            primitive: Primitive whose coordinate attribute and named
+            primitive: Splat whose coordinate attribute and named
                 attributes are evaluated.
 
         Returns:
@@ -188,7 +188,7 @@ class AttributeAttractor(Regularizer):
         """Compute a single attribute's contribution to the loss.
 
         Args:
-            val: Primitive attribute values (N, ...).
+            val: Splat attribute values (N, ...).
             target: Target (scalar or tensor broadcastable against
                 ``val`` via a leading singleton).
             force: Per-primitive force weight (N,).

@@ -24,13 +24,14 @@ from splx.primitives import (
     PolygonPrimitive,
     Primitive,
     RadialFreqPrimitive,
+    Splat,
     StarPrimitive,
 )
 from splx.primitives.base import primitive_property
 from splx.rendering import BatchedSampler, Sampler
 
 
-class WeirdPrimitive(Primitive):
+class WeirdPrimitive(Splat):
     """Custom primitive whose per-splat parameters have arbitrary names."""
 
     @property
